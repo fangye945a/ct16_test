@@ -22,6 +22,7 @@ import {
   EthernetPort,
   CloudCog,
   ListChecks,
+  AppWindow,
 } from "lucide-react";
 import { CT16_APPEARANCE_EVENT, getCt16Appearance } from "@/lib/appearance";
 import { BrandLogo } from "@/components/BrandLogo";
@@ -34,6 +35,7 @@ const NAV_ITEMS = [
   { path: "/device-models", label: "南向设备接入", icon: Boxes },
   { path: "/northbound-platforms", label: "北向平台对接", icon: CloudCog },
   { path: "/batch-operations", label: "批量运维管理", icon: ListChecks },
+  { path: "/edge-projects", label: "边缘应用管理", icon: AppWindow },
   { path: "/nodered", label: "可视化编程", icon: Workflow },
   { path: "/agent", label: "智能体配置", icon: Bot },
   { path: "/network", label: "网络设置", icon: EthernetPort },

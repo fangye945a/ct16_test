@@ -14,6 +14,7 @@ import SettingsPage from '@/modules/settings'
 import NetworkSettingsPage from '@/modules/network'
 import DeviceModelPage from '@/modules/device-models'
 import CloudServicePage from '@/modules/cloud'
+import EdgeProjectPage from '@/modules/edge-projects'
 import BatchOperationsPage from '@/pages/BatchOperationsPage/BatchOperationsPage'
 import { getSystemAppearance } from '@/api/appearance'
 import { applyCt16Appearance, CT16_APPEARANCE_EVENT, getCt16Appearance, getCt16Favicon } from '@/lib/appearance'
@@ -72,6 +73,7 @@ export default function App() {
           <Route path="settings" element={<SettingsPage />} />
           <Route path="network" element={<NetworkSettingsPage />} />
           <Route path="northbound-platforms" element={<CloudServicePage />} />
+          <Route path="edge-projects" element={<EdgeProjectPage />} />
           <Route path="batch-operations" element={<BatchOperationsPage />} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />

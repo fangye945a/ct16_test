@@ -19,6 +19,18 @@ import { MOCK_DEVICE_NODES, MOCK_MODULE_SLOTS, MOCK_NETWORK_DEVICES } from '@/da
 
 const MOCK_TOKEN = 'ct16-mock-session';
 const MOCK_OTA_UPLOADS = new Map<string, Record<string, unknown>>();
+const MOCK_EDGE_PROJECTS = new Map<string, Record<string, any>>([
+  ['tunnel-data-service', {
+    id: 'tunnel-data-service', name: 'tunnel_data_service', displayName: '隧道数据服务', version: '1.2.0', vendor: 'OpenValley', description: '采集隧道现场数据并提供边缘 Web 服务。', status: 'running', processCount: 2, importedAt: '2026-09-10T09:30:00.000Z', lastStartedAt: '2026-09-10T09:30:05.000Z', parameters: [{ id: 'serverAddress', name: '服务器地址', type: 'string', required: true, default: '192.168.1.100', description: '数据上传服务器地址', sensitive: false }], processes: [
+      { id: 'collector', name: 'collector', displayName: '数据采集进程', entry: 'bin/collector', status: 'running', pid: 2410, autoStart: true, restart: true, restartCount: 0, startReason: 'auto', uptimeSeconds: 86400, dependsOn: [], lastError: '', parameters: [{ id: 'sampleInterval', name: '采样周期', type: 'integer', default: 1000, minimum: 100, maximum: 60000, step: 100, unit: 'ms', description: '现场数据采样周期' }] },
+      { id: 'uploader', name: 'uploader', displayName: '数据上传进程', entry: 'bin/uploader', status: 'running', pid: 2411, autoStart: true, restart: true, restartCount: 0, startReason: 'dependency', uptimeSeconds: 86400, dependsOn: ['collector'], lastError: '', parameters: [] },
+    ],
+  }],
+  ['water-pump-monitor', {
+    id: 'water-pump-monitor', name: 'water_pump_monitor', displayName: '泵站监控服务', version: '1.0.3', vendor: 'OpenValley', description: '水务泵站边缘监控与告警服务。', status: 'stopped', processCount: 1, importedAt: '2026-09-08T14:10:00.000Z', parameters: [], processes: [{ id: 'monitor', name: 'monitor', displayName: '泵站监控进程', entry: 'bin/monitor', status: 'stopped', autoStart: false, restart: true, restartCount: 0, startReason: 'manual', uptimeSeconds: 0, dependsOn: [], lastError: '', parameters: [] }],
+  }],
+]);
+const MOCK_EDGE_IMPORTS = new Map<string, Record<string, unknown>>();
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -211,6 +223,31 @@ function otaStatus(id: string, overrides: Record<string, unknown> = {}) {
   };
 }
 
+function edgeProject(id: string): Record<string, any> | undefined {
+  const project = MOCK_EDGE_PROJECTS.get(id);
+  return project ? clone(project) : undefined;
+}
+
+function edgeProjectAction(pathname: string, method: string): Response | null {
+  const match = pathname.match(/^\/api\/edge-projects\/([^/]+)(?:\/(start|stop|restart))?$/);
+  if (!match) return null;
+  const id = decodeURIComponent(match[1]);
+  const project = MOCK_EDGE_PROJECTS.get(id);
+  if (!project) return jsonResponse({ message: '工程不存在' }, 404);
+  if (method === 'DELETE') {
+    MOCK_EDGE_PROJECTS.delete(id);
+    return jsonResponse({ status: 'ok' });
+  }
+  const action = match[2];
+  if (action) {
+    const nextStatus = action === 'stop' ? 'stopped' : 'running';
+    project.status = nextStatus;
+    project.lastStartedAt = action === 'stop' ? project.lastStartedAt : new Date().toISOString();
+    project.processes.forEach((item: Record<string, unknown>) => { item.status = nextStatus === 'running' ? 'running' : 'stopped'; item.pid = nextStatus === 'running' ? 2500 + Math.floor(Math.random() * 500) : undefined; });
+  }
+  return jsonResponse(clone(project));
+}
+
 function routeResponse(pathname: string, method: string, body: unknown, headers: Headers): Response {
   if (pathname === '/api/auth/login' && method === 'POST') {
     return jsonResponse({ token: MOCK_TOKEN, expiresAt: Date.now() + 86400000 });
@@ -220,6 +257,51 @@ function routeResponse(pathname: string, method: string, body: unknown, headers:
   }
   if (pathname === '/api/system/overview') return jsonResponse(overview());
   if (pathname === '/api/system/alerts') return jsonResponse({ alerts: overview().alerts, total: overview().alerts.length });
+  if (pathname === '/api/edge-projects') return jsonResponse({ projects: [...MOCK_EDGE_PROJECTS.values()].map(clone) });
+  if (pathname.startsWith('/api/edge-project-imports')) {
+    const parts = pathname.split('/');
+    const taskId = parts[3];
+    if (pathname === '/api/edge-project-imports' && method === 'POST') {
+      const data = (body || {}) as Record<string, unknown>;
+      const id = `mock-edge-import-${Date.now()}`;
+      MOCK_EDGE_IMPORTS.set(id, { id, fileName: data.fileName || 'project.ohcp', fileSize: data.fileSize || 0, uploadedSize: 0, stage: 'uploading' });
+      return jsonResponse(clone(MOCK_EDGE_IMPORTS.get(id)));
+    }
+    if (taskId && pathname.endsWith('/chunks') && method === 'PUT') {
+      const task = MOCK_EDGE_IMPORTS.get(taskId);
+      if (!task) return jsonResponse({ message: '导入任务不存在' }, 404);
+      const range = headers.get('Content-Range')?.match(/bytes \d+-(\d+)\/(\d+)/);
+      if (range) { task.uploadedSize = Number(range[1]) + 1; task.fileSize = Number(range[2]); }
+      return jsonResponse(clone(task));
+    }
+    if (taskId && pathname.endsWith('/complete') && method === 'POST') {
+      const task = MOCK_EDGE_IMPORTS.get(taskId);
+      if (!task) return jsonResponse({ message: '导入任务不存在' }, 404);
+      task.stage = 'succeeded';
+      return jsonResponse(clone(task));
+    }
+    if (taskId && method === 'DELETE') { MOCK_EDGE_IMPORTS.delete(taskId); return jsonResponse({ status: 'ok' }); }
+    if (taskId) return jsonResponse(clone(MOCK_EDGE_IMPORTS.get(taskId) || {}));
+  }
+  if (pathname.startsWith('/api/edge-projects/')) {
+    const actionResponse = edgeProjectAction(pathname, method);
+    if (actionResponse) return actionResponse;
+    const parts = pathname.split('/');
+    const project = edgeProject(decodeURIComponent(parts[3]));
+    if (!project) return jsonResponse({ message: '工程不存在' }, 404);
+    if (parts[4] === 'processes' && parts[6]) {
+      const process = project.processes.find((item: Record<string, unknown>) => item.id === decodeURIComponent(parts[5]));
+      if (!process) return jsonResponse({ message: '进程不存在' }, 404);
+      process.status = parts[6] === 'stop' ? 'stopped' : 'running';
+      return jsonResponse(project);
+    }
+    if (parts[4] === 'parameters') {
+      if (method === 'GET') return jsonResponse({ revision: 1, project: { serverAddress: '192.168.1.100' }, processes: { collector: { sampleInterval: 1000 } } });
+      return jsonResponse({ project, affectedProcesses: [] });
+    }
+    if (parts[4] === 'logs') return jsonResponse({ content: `[mock] ${project.displayName} 运行正常\n[mock] 进程状态：${project.status}\n` });
+    return jsonResponse(project);
+  }
   if (pathname === '/api/system/appearance') return jsonResponse({ systemName: 'CT16 设备管理平台', logoType: 'chip', logoImage: '' });
   if (pathname === '/api/settings/time') return jsonResponse({ timezone: 'Asia/Shanghai', ntpServer: 'ntp.aliyun.com', ntpEnabled: true, systemTime: new Date().toISOString() });
   if (pathname === '/api/settings/timezones') return jsonResponse({ timezones: ['Asia/Shanghai', 'Asia/Tokyo', 'UTC'], offsets: { 'Asia/Shanghai': 8, 'Asia/Tokyo': 9, UTC: 0 } });
