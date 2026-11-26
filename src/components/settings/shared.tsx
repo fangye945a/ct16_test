@@ -50,12 +50,14 @@ export function dtoToSettings(dto: Ct16NetworkSettingsDto) {
       addressMode: (iface.addressMode as NetworkAddressMode) || 'dhcp',
       ipAddress: iface.ipAddress || '',
       runtimeIpAddress: iface.runtimeIpAddress || '',
+      runtimeSubnetMask: iface.runtimeSubnetMask || '',
       subnetMask: iface.subnetMask || '',
       gateway: iface.gateway || '',
       runtimeGateway: iface.runtimeGateway || '',
       dnsPrimary: iface.dnsPrimary || '',
       dnsSecondary: iface.dnsSecondary || '',
       effectiveDns: iface.effectiveDns || [],
+      dnsSource: iface.dnsSource || '',
       metric: iface.metric || '',
       defaultRoute: iface.defaultRoute,
       ssid: iface.ssid,
@@ -84,9 +86,30 @@ export function NetworkInterfaceCard({
 }) {
   const isStatic = config.addressMode === 'static';
   const isDisabled = disabled || !config.enabled;
-  const runtimeIpAddress = config.runtimeIpAddress || config.ipAddress;
+  const runtimeIpAddress = isStatic ? config.ipAddress : config.runtimeIpAddress;
+  const runtimeSubnetMask = isStatic ? config.subnetMask : config.runtimeSubnetMask;
   const runtimeGateway = config.runtimeGateway || '';
-  const gatewayDns = !isStatic && config.defaultRoute ? runtimeGateway : '';
+
+  const handleAddressModeChange = (value: string) => {
+    const nextMode = value as NetworkAddressMode;
+    if (nextMode === config.addressMode) return;
+
+    if (nextMode === 'static') {
+      const leaseDns = config.effectiveDns || [];
+      onChange({
+        addressMode: nextMode,
+        ipAddress: isStatic ? config.ipAddress : config.runtimeIpAddress || config.ipAddress || '',
+        subnetMask: isStatic ? config.subnetMask : config.runtimeSubnetMask || config.subnetMask || '',
+        gateway: isStatic ? config.gateway : config.runtimeGateway || config.gateway || '',
+        dnsPrimary: isStatic ? config.dnsPrimary : leaseDns[0] || config.dnsPrimary || '',
+        dnsSecondary: isStatic ? config.dnsSecondary : leaseDns[1] || config.dnsSecondary || '',
+      });
+      return;
+    }
+
+    // Keep the existing static values so switching back can restore them.
+    onChange({ addressMode: nextMode });
+  };
 
   return (
     <div className={`rounded-xl border border-border/40 bg-card/70 p-4 ${isDisabled ? 'opacity-55' : ''}`}>
@@ -106,7 +129,7 @@ export function NetworkInterfaceCard({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1.5">
           <Label className="text-sm">地址方式</Label>
-          <Select value={config.addressMode} onValueChange={(value) => onChange({ addressMode: value as any })} disabled={isDisabled}>
+          <Select value={config.addressMode} onValueChange={handleAddressModeChange} disabled={isDisabled}>
             <SelectTrigger className="h-9 text-base">
               <SelectValue />
             </SelectTrigger>
@@ -118,23 +141,23 @@ export function NetworkInterfaceCard({
         </div>
         <div className="space-y-1.5">
           <Label className="text-sm">IP 地址</Label>
-          <Input value={isStatic ? config.ipAddress : runtimeIpAddress} onChange={(e) => onChange({ ipAddress: e.target.value })} disabled={isDisabled || !isStatic} className="h-9 text-base" placeholder={isStatic ? '' : '等待 DHCP'} />
+          <Input value={isStatic ? config.ipAddress : runtimeIpAddress} onChange={(e) => onChange({ ipAddress: e.target.value })} disabled={isDisabled || !isStatic} className="h-9 text-base" />
         </div>
         <div className="space-y-1.5">
           <Label className="text-sm">子网掩码</Label>
-          <Input value={config.subnetMask} onChange={(e) => onChange({ subnetMask: e.target.value })} disabled={isDisabled || !isStatic} className="h-9 text-base" />
+          <Input value={runtimeSubnetMask || ''} onChange={(e) => onChange({ subnetMask: e.target.value })} disabled={isDisabled || !isStatic} className="h-9 text-base" />
         </div>
         <div className="space-y-1.5">
           <Label className="text-sm">网关</Label>
-          <Input value={isStatic ? config.gateway : runtimeGateway} onChange={(e) => onChange({ gateway: e.target.value })} disabled={isDisabled || !isStatic} className="h-9 text-base" placeholder={isStatic ? '' : 'DHCP 自动获取'} />
+          <Input value={isStatic ? config.gateway : runtimeGateway} onChange={(e) => onChange({ gateway: e.target.value })} disabled={isDisabled || !isStatic} className="h-9 text-base" />
         </div>
         <div className="space-y-1.5">
           <Label className="text-sm">首选 DNS</Label>
-          <Input value={isStatic ? config.dnsPrimary : (gatewayDns || config.dnsPrimary)} onChange={(e) => onChange({ dnsPrimary: e.target.value })} disabled={isDisabled || !isStatic} className="h-9 text-base" placeholder={isStatic ? '' : '等待 DHCP 网关'} />
+          <Input value={config.dnsPrimary} onChange={(e) => onChange({ dnsPrimary: e.target.value })} disabled={isDisabled || !isStatic} className="h-9 text-base" />
         </div>
         <div className="space-y-1.5">
           <Label className="text-sm">备用 DNS</Label>
-          <Input value={isStatic ? config.dnsSecondary : config.dnsPrimary} onChange={(e) => onChange(isStatic ? { dnsSecondary: e.target.value } : { dnsPrimary: e.target.value })} disabled={isDisabled} className="h-9 text-base" />
+          <Input value={config.dnsSecondary} onChange={(e) => onChange({ dnsSecondary: e.target.value })} disabled={isDisabled || !isStatic} className="h-9 text-base" />
         </div>
         <div className="space-y-1.5">
           <Label className="text-sm">路由优先级</Label>
@@ -145,7 +168,6 @@ export function NetworkInterfaceCard({
           默认路由
         </label>
       </div>
-
       {config.id === 'wifi' && (
         <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-border/30 pt-3">
           <div className="space-y-1.5">

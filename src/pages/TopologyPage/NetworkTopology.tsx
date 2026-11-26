@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useLayoutEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -12,109 +12,48 @@ import {
 } from 'lucide-react';
 import { type INetworkDevice } from '@/data/topology';
 import { useNetworkTopology } from '@/hooks/useNetworkTopology';
+import NetworkDeviceImage from './components/NetworkDeviceImage';
 
-// ── 设备图标（不同型号不同形状）──────────────────────────────────
+// ── 设备名称滚动显示 ──────────────────────────────────
 
-function DeviceIcon({ model, status, size = 40 }: { model: string; status: string; size?: number }) {
-  const isOnline = status === 'online';
-  const fillColor = isOnline ? '#00B894' : '#9CA3AF';
-  const fillBg = isOnline ? '#00B89414' : '#9CA3AF14';
-  const strokeColor = isOnline ? '#00B894' : '#9CA3AF';
+function ScrollingDeviceName({ name }: { name: string }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [overflowWidth, setOverflowWidth] = useState(0);
 
-  // CT16: 方形紧凑型控制器
-  if (model === 'CT16') {
-    return (
-      <svg width={size} height={size} viewBox="0 0 40 40" fill="none">
-        <rect x="3" y="3" width="34" height="34" rx="8" fill={fillBg} stroke={strokeColor} strokeWidth="1.5" />
-        <rect x="10" y="10" width="20" height="6" rx="2" fill={fillColor} opacity="0.3" />
-        <rect x="10" y="19" width="8" height="3" rx="1.5" fill={fillColor} opacity="0.5" />
-        <rect x="22" y="19" width="8" height="3" rx="1.5" fill={fillColor} opacity="0.5" />
-        <rect x="10" y="25" width="20" height="3" rx="1.5" fill={fillColor} opacity="0.3" />
-        <circle cx="32" cy="8" r="2.5" fill={fillColor} className={isOnline ? 'animate-pulse' : ''} />
-      </svg>
-    );
-  }
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return undefined;
 
-  // CT32: 网关/路由器形状
-  if (model === 'CT32') {
-    return (
-      <svg width={size} height={size} viewBox="0 0 40 40" fill="none">
-        <rect x="4" y="8" width="32" height="24" rx="6" fill={fillBg} stroke={strokeColor} strokeWidth="1.5" />
-        <line x1="12" y1="4" x2="12" y2="8" stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round" />
-        <line x1="28" y1="4" x2="28" y2="8" stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round" />
-        <circle cx="12" cy="3" r="2" fill={fillColor} opacity="0.6" />
-        <circle cx="28" cy="3" r="2" fill={fillColor} opacity="0.6" />
-        <rect x="10" y="14" width="20" height="4" rx="2" fill={fillColor} opacity="0.3" />
-        <rect x="10" y="21" width="8" height="3" rx="1.5" fill={fillColor} opacity="0.5" />
-        <rect x="22" y="21" width="8" height="3" rx="1.5" fill={fillColor} opacity="0.5" />
-        <circle cx="34" cy="12" r="2.5" fill={fillColor} className={isOnline ? 'animate-pulse' : ''} />
-      </svg>
-    );
-  }
+    const measureOverflow = () => {
+      setOverflowWidth(Math.max(0, container.scrollWidth - container.clientWidth));
+    };
 
-  // CT33: 网关形状（与CT32略有区别——更宽）
-  if (model === 'CT33') {
-    return (
-      <svg width={size} height={size} viewBox="0 0 40 40" fill="none">
-        <rect x="2" y="8" width="36" height="24" rx="6" fill={fillBg} stroke={strokeColor} strokeWidth="1.5" />
-        <line x1="10" y1="3" x2="10" y2="8" stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round" />
-        <line x1="20" y1="3" x2="20" y2="8" stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round" />
-        <line x1="30" y1="3" x2="30" y2="8" stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round" />
-        <circle cx="10" cy="2" r="2" fill={fillColor} opacity="0.6" />
-        <circle cx="20" cy="2" r="2" fill={fillColor} opacity="0.6" />
-        <circle cx="30" cy="2" r="2" fill={fillColor} opacity="0.6" />
-        <rect x="8" y="14" width="24" height="4" rx="2" fill={fillColor} opacity="0.3" />
-        <rect x="8" y="21" width="10" height="3" rx="1.5" fill={fillColor} opacity="0.5" />
-        <rect x="22" y="21" width="10" height="3" rx="1.5" fill={fillColor} opacity="0.5" />
-        <circle cx="35" cy="12" r="2.5" fill={fillColor} className={isOnline ? 'animate-pulse' : ''} />
-      </svg>
-    );
-  }
+    measureOverflow();
+    const observer = new ResizeObserver(measureOverflow);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [name]);
 
-  // CT21B: 工控机/服务器形状
-  if (model === 'CT21B') {
-    return (
-      <svg width={size} height={size} viewBox="0 0 40 40" fill="none">
-        <rect x="4" y="2" width="32" height="36" rx="5" fill={fillBg} stroke={strokeColor} strokeWidth="1.5" />
-        <rect x="10" y="8" width="20" height="4" rx="2" fill={fillColor} opacity="0.25" />
-        <rect x="10" y="15" width="20" height="2" rx="1" fill={fillColor} opacity="0.2" />
-        <rect x="10" y="19" width="20" height="2" rx="1" fill={fillColor} opacity="0.2" />
-        <rect x="10" y="23" width="20" height="2" rx="1" fill={fillColor} opacity="0.2" />
-        <rect x="10" y="28" width="12" height="3" rx="1.5" fill={fillColor} opacity="0.4" />
-        <circle cx="33" cy="6" r="2.5" fill={fillColor} className={isOnline ? 'animate-pulse' : ''} />
-      </svg>
-    );
-  }
+  const isOverflowing = overflowWidth > 1;
+  const duration = Math.max(4, Math.min(12, overflowWidth / 8));
 
-  // HarmonyPad: 平板形状
-  if (model === 'HarmonyPad') {
-    return (
-      <svg width={size} height={size} viewBox="0 0 40 40" fill="none">
-        <rect x="5" y="3" width="30" height="34" rx="7" fill={fillBg} stroke={strokeColor} strokeWidth="1.5" />
-        <rect x="12" y="10" width="16" height="20" rx="2" fill={fillColor} opacity="0.15" />
-        <circle cx="20" cy="30" r="2" fill={fillColor} opacity="0.5" />
-        <circle cx="33" cy="7" r="2.5" fill={fillColor} className={isOnline ? 'animate-pulse' : ''} />
-      </svg>
-    );
-  }
-
-  // fallback
   return (
-    <svg width={size} height={size} viewBox="0 0 40 40" fill="none">
-      <rect x="3" y="3" width="34" height="34" rx="8" fill={fillBg} stroke={strokeColor} strokeWidth="1.5" />
-      <circle cx="32" cy="8" r="2.5" fill={fillColor} />
-    </svg>
+    <div ref={containerRef} className="w-full overflow-hidden text-center" title={name} aria-label={name}>
+      <motion.div
+        className="inline-block whitespace-nowrap"
+        animate={{ x: isOverflowing ? [0, -overflowWidth, -overflowWidth, 0] : 0 }}
+        transition={isOverflowing ? {
+          duration,
+          times: [0, 0.42, 0.68, 1],
+          repeat: Infinity,
+          repeatDelay: 1.2,
+          ease: 'linear',
+        } : { duration: 0 }}
+      >
+        {name}
+      </motion.div>
+    </div>
   );
-}
-
-// ── 设备名称简写映射 ──────────────────────────────────
-
-function getShortName(device: INetworkDevice): string {
-  const parts = device.name.split('-');
-  if (parts.length >= 2) {
-    return `${parts[0]}-${parts[1].slice(0, 2)}`;
-  }
-  return device.name.slice(0, 8);
 }
 
 // ── 总线节点卡片（简约版）─────────────────────────────────
@@ -151,32 +90,40 @@ function BusNodeCard({
         }`}
       >
         {/* 角色标签 */}
-        {(isMaster || isLocal) && (
-          <div className="absolute -top-2 left-1/2 -translate-x-1/2 flex items-center gap-1">
-            {isMaster && (
-              <Badge className="text-[9px] font-black uppercase px-1.5 py-0 rounded-full bg-[#00B894] text-white border-[#00B894] flex items-center gap-0.5">
-                <Crown className="size-2" />主机
-              </Badge>
-            )}
-            {isLocal && (
-              <Badge className="text-[9px] font-black uppercase px-1.5 py-0 rounded-full bg-[#1F2937] text-white border-[#1F2937] flex items-center gap-0.5">
-                <Home className="size-2" />本机
-              </Badge>
-            )}
-          </div>
-        )}
+        <div className="absolute -top-2 left-1/2 -translate-x-1/2 flex items-center gap-1">
+          {isMaster && (
+            <Badge className="text-[9px] font-black uppercase px-1.5 py-0 rounded-full bg-[#00B894] text-white border-[#00B894] flex items-center gap-0.5">
+              <Crown className="size-2" />主机
+            </Badge>
+          )}
+          {!isMaster && device.role === 'slave' && (
+            <Badge className="text-[9px] font-black uppercase px-1.5 py-0 rounded-full bg-[#6B7280] text-white border-[#6B7280]">
+              从机
+            </Badge>
+          )}
+          {!isMaster && device.role === 'unknown' && (
+            <Badge className="text-[9px] font-black uppercase px-1.5 py-0 rounded-full bg-[#D97706] text-white border-[#D97706]">
+              未知角色
+            </Badge>
+          )}
+          {isLocal && (
+            <Badge className="text-[9px] font-black uppercase px-1.5 py-0 rounded-full bg-[#1F2937] text-white border-[#1F2937] flex items-center gap-0.5">
+              <Home className="size-2" />本机
+            </Badge>
+          )}
+        </div>
 
-        {/* 设备图标 */}
+        {/* 设备图片 */}
         <div className="flex justify-center mt-1 mb-2">
-          <DeviceIcon model={device.model} status={device.status} size={36} />
+          <NetworkDeviceImage deviceType={device.deviceType} status={device.status} className="size-14" />
         </div>
 
         {/* 设备名称 */}
         <div className="text-center">
           <Tooltip>
             <TooltipTrigger asChild>
-              <div className="text-[11px] font-black text-[#111827] truncate leading-tight">
-                {getShortName(device)}
+              <div className="text-[11px] font-black text-[#111827] leading-tight">
+                <ScrollingDeviceName name={device.name} />
               </div>
             </TooltipTrigger>
             <TooltipContent>
@@ -215,10 +162,10 @@ export default function NetworkTopology({ onNodeSelect }: { onNodeSelect: (d: IN
   const [isDragging, setIsDragging] = useState(false);
   const dragStart = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
   const busYPct = 54;
-  const { devices, links: _links, master, slaves, onlineCount, totalCount, loading, error, refresh } = useNetworkTopology();
+  const { devices, links: _links, onlineCount, totalCount, loading, error, refresh } = useNetworkTopology();
 
-  // 所有设备按顺序排列（master 在中间偏左位置）
-  const orderedDevices = master ? [master, ...slaves] : slaves;
+  // 主机优先排列，保留所有设备，本机身份与排序无关。
+  const orderedDevices = [...devices].sort((a, b) => Number(b.role === 'master') - Number(a.role === 'master'));
   const deviceXPct = orderedDevices.length > 1
     ? orderedDevices.map((_, i) => 10 + (i / (orderedDevices.length - 1)) * 80)
     : [50];
@@ -236,7 +183,7 @@ export default function NetworkTopology({ onNodeSelect }: { onNodeSelect: (d: IN
   const connectionFlowSpecs = deviceLayout
     .filter((item) => item.device.role === 'slave')
     .flatMap((item, index) => {
-      if (!masterLayout || masterLayout.device.status !== 'online' || item.device.status !== 'online') {
+      if (error || !masterLayout || masterLayout.device.status !== 'online' || item.device.status !== 'online') {
         return [];
       }
 
@@ -275,7 +222,7 @@ export default function NetworkTopology({ onNodeSelect }: { onNodeSelect: (d: IN
       key: `${item.device.id}-${nextItem.device.id}`,
       startX: item.xPct,
       endX: nextItem.xPct,
-      active: item.device.status === 'online' && nextItem.device.status === 'online',
+      active: !error && item.device.status === 'online' && nextItem.device.status === 'online',
     };
   });
 
@@ -393,14 +340,18 @@ export default function NetworkTopology({ onNodeSelect }: { onNodeSelect: (d: IN
           </div>
           <div>
             <div className="text-sm font-black text-[#111827]">在鸿轻量软总线</div>
-            <div className="text-xs font-bold text-[#9CA3AF]">轻量协同组网通道</div>
+            <div className="text-xs font-bold text-[#9CA3AF]">{error ? '组网未建立' : '轻量协同组网通道'}</div>
           </div>
         </div>
         <span className="h-7 w-px bg-[#E5E7EB]" />
         <div className="flex items-center gap-1.5">
           <Users className="size-3 text-[#9CA3AF]" />
           <span className="text-sm font-black text-[#9CA3AF]">
-            <span className="text-[#00B894]">{onlineCount}</span>/{totalCount} 在线
+            {error ? (
+              <span className="text-[#D97706]">仅本机</span>
+            ) : (
+              <><span className="text-[#00B894]">{onlineCount}</span>/{totalCount} 在线</>
+            )}
           </span>
         </div>
       </div>
@@ -437,10 +388,10 @@ export default function NetworkTopology({ onNodeSelect }: { onNodeSelect: (d: IN
               y1={`${busYPct}%`}
               x2="95%"
               y2={`${busYPct}%`}
-              stroke="#00B894"
+              stroke={error ? '#D1D5DB' : '#00B894'}
               strokeWidth="6"
               strokeLinecap="round"
-              opacity="0.55"
+              opacity={error ? 0.45 : 0.55}
             />
             {/* 总线光晕 */}
             <line
@@ -448,10 +399,10 @@ export default function NetworkTopology({ onNodeSelect }: { onNodeSelect: (d: IN
               y1={`${busYPct}%`}
               x2="95%"
               y2={`${busYPct}%`}
-              stroke="#00B894"
+              stroke={error ? '#D1D5DB' : '#00B894'}
               strokeWidth="14"
               strokeLinecap="round"
-              opacity="0.12"
+              opacity={error ? 0.08 : 0.12}
             />
             {horizontalBusSegments.map((segment) => (
               <line
@@ -517,8 +468,8 @@ export default function NetworkTopology({ onNodeSelect }: { onNodeSelect: (d: IN
             {deviceLayout.map(({ device, xPct, nodeYPct }) => {
               const isOnline = device.status === 'online';
               const isMaster = device.role === 'master';
-              const lineColor = isOnline ? '#00B894' : '#D1D5DB';
-              const lineOpacity = isOnline ? 0.5 : 0.25;
+              const lineColor = error ? '#D1D5DB' : isOnline ? '#00B894' : '#D1D5DB';
+              const lineOpacity = error ? 0.35 : isOnline ? 0.5 : 0.25;
 
               return (
                 <g key={`conn-${device.id}`}>
@@ -547,7 +498,7 @@ export default function NetworkTopology({ onNodeSelect }: { onNodeSelect: (d: IN
                     cy={`${busYPct}%`}
                     r={isMaster ? 2.5 : 1.5}
                     fill={lineColor}
-                    className={isOnline ? 'animate-pulse' : ''}
+                    className={!error && isOnline ? 'animate-pulse' : ''}
                   />
                 </g>
               );
@@ -555,10 +506,9 @@ export default function NetworkTopology({ onNodeSelect }: { onNodeSelect: (d: IN
           </svg>
 
           {/* ── 设备节点 ── */}
-          {deviceLayout.map(({ device, xPct, cardTopPct }, i) => {
+          {deviceLayout.map(({ device, xPct, cardTopPct }) => {
             const isMaster = device.role === 'master';
-            // 第一个设备（master）同时是本机
-            const isLocal = i === 0;
+            const isLocal = device.isLocal === true;
 
             return (
               <div

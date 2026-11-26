@@ -21,6 +21,7 @@ interface FetchModelsDialogProps {
   provider: string;
   apiKey: string;
   apiBase: string;
+  credentialModel?: string;
 }
 
 export function FetchModelsDialog({
@@ -30,6 +31,7 @@ export function FetchModelsDialog({
   provider,
   apiKey,
   apiBase,
+  credentialModel,
 }: FetchModelsDialogProps) {
   const [fetching, setFetching] = useState(false);
   const [models, setModels] = useState<UpstreamModel[]>([]);
@@ -38,7 +40,7 @@ export function FetchModelsDialog({
   const [filter, setFilter] = useState('');
 
   const providerDef = PROVIDER_MAP.get(provider);
-  const needsKey = providerDef?.requiresApiKey !== false;
+  const missingKey = providerDef?.requiresApiKey !== false && !apiKey.trim() && !credentialModel;
 
   const handleFetch = useCallback(async () => {
     setFetching(true);
@@ -48,23 +50,30 @@ export function FetchModelsDialog({
     try {
       const res = await fetchUpstreamModels({
         provider,
-        api_key: apiKey,
+        api_key: credentialModel ? undefined : apiKey,
         api_base: apiBase,
-      });
-      setModels(res.models);
-      setSelected(new Set(res.models.map((m) => m.id)));
+      }, credentialModel);
+      const uniqueModels = new Map<string, UpstreamModel>();
+      for (const model of res.models) {
+        const id = model.id.trim();
+        if (id && !uniqueModels.has(id)) {
+          uniqueModels.set(id, { ...model, id });
+        }
+      }
+      setModels([...uniqueModels.values()]);
+      setSelected(new Set(uniqueModels.keys()));
     } catch (e) {
       setError(e instanceof Error ? e.message : '获取模型失败');
     } finally {
       setFetching(false);
     }
-  }, [provider, apiKey, apiBase]);
+  }, [provider, apiKey, apiBase, credentialModel]);
 
   useEffect(() => {
-    if (open && provider && !(needsKey && !apiKey)) {
+    if (open && provider && !missingKey) {
       void handleFetch();
     }
-  }, [open, provider, apiKey, needsKey, handleFetch]);
+  }, [open, provider, missingKey, handleFetch]);
 
   const handleClose = () => {
     setModels([]);
@@ -121,7 +130,7 @@ export function FetchModelsDialog({
         </DialogHeader>
 
         <div className="space-y-3">
-          {needsKey && !apiKey && (
+          {missingKey && (
             <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-sm text-warning">
               请先输入 API Key 再获取模型。
             </div>

@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Shield, Eye, EyeOff, LogIn } from 'lucide-react';
 import { toast } from 'sonner';
-import { login } from '@/api/auth';
+import { AuthRateLimitError, login } from '@/api/auth';
 import { clearSessionToken } from '@/api/client';
 import { BrandLogo } from '@/components/BrandLogo';
 import { CT16_APPEARANCE_EVENT, getCt16Appearance } from '@/lib/appearance';
@@ -20,6 +20,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(() => Boolean(localStorage.getItem('ct16:rememberedUser')));
   const [loading, setLoading] = useState(false);
+  const [retryAfterSeconds, setRetryAfterSeconds] = useState(0);
   const [appearance, setAppearance] = useState(getCt16Appearance);
 
   useEffect(() => {
@@ -27,6 +28,16 @@ export default function LoginPage() {
     window.addEventListener(CT16_APPEARANCE_EVENT, syncAppearance);
     return () => window.removeEventListener(CT16_APPEARANCE_EVENT, syncAppearance);
   }, []);
+
+  useEffect(() => {
+    if (retryAfterSeconds <= 0) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setRetryAfterSeconds((current) => Math.max(0, current - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [retryAfterSeconds]);
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -36,6 +47,7 @@ export default function LoginPage() {
     }
 
     setLoading(true);
+    setRetryAfterSeconds(0);
 
     try {
       await login(username.trim(), password, rememberMe);
@@ -52,6 +64,9 @@ export default function LoginPage() {
       navigate('/');
     } catch (err: unknown) {
       clearSessionToken();
+      if (err instanceof AuthRateLimitError) {
+        setRetryAfterSeconds(err.retryAfterSeconds);
+      }
       const msg = err instanceof Error ? err.message : '登录失败';
       toast.error(msg);
     } finally {
@@ -82,7 +97,7 @@ export default function LoginPage() {
               <Shield className="size-4 text-primary" />
               管理员登录
             </CardTitle>
-            <CardDescription>请输入管理员账号和密码</CardDescription>
+            <CardDescription>模拟演示账号 admin / Demo1234</CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleLogin} className="space-y-4">
@@ -132,12 +147,14 @@ export default function LoginPage() {
                 </Label>
               </div>
 
-              <Button type="submit" className="w-full h-10" disabled={loading}>
+              <Button type="submit" className="w-full h-10" disabled={loading || retryAfterSeconds > 0}>
                 {loading ? (
                   <span className="flex items-center gap-2">
                     <span className="size-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
                     验证中...
                   </span>
+                ) : retryAfterSeconds > 0 ? (
+                  `请等待 ${retryAfterSeconds} 秒`
                 ) : (
                   <>
                     <LogIn className="size-4 mr-2" />

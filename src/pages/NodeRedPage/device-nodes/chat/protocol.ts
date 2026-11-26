@@ -60,7 +60,12 @@ function parseAttachments(payload: Record<string, unknown>): ChatAttachment[] | 
   return attachments.length > 0 ? attachments : undefined;
 }
 
-export function handlePicoMessage(message: PicoMessage, expectedSessionId: string) {
+export function handlePicoMessage(
+  message: PicoMessage,
+  expectedSessionId: string,
+  update = updateChatStore,
+  onError: (message: string) => void = (message) => { toast.error(message); },
+) {
   if (message.session_id && message.session_id !== expectedSessionId) {
     return;
   }
@@ -78,7 +83,7 @@ export function handlePicoMessage(message: PicoMessage, expectedSessionId: strin
           ? normalizeUnixTimestamp(Number(message.timestamp))
           : Date.now();
 
-      updateChatStore((prev) => ({
+      update((prev) => ({
         messages: [
           ...prev.messages,
           {
@@ -106,7 +111,7 @@ export function handlePicoMessage(message: PicoMessage, expectedSessionId: strin
         break;
       }
 
-      updateChatStore((prev) => ({
+      update((prev) => ({
         messages: (() => {
           let found = false;
           const messages = prev.messages.map((msg) => {
@@ -151,27 +156,27 @@ export function handlePicoMessage(message: PicoMessage, expectedSessionId: strin
       if (!messageId) {
         break;
       }
-      updateChatStore((prev) => ({
+      update((prev) => ({
         messages: prev.messages.filter((msg) => msg.id !== messageId),
       }));
       break;
     }
 
     case 'typing.start':
-      updateChatStore({ isTyping: true });
+      update({ isTyping: true });
       break;
 
     case 'typing.stop':
-      updateChatStore({ isTyping: false });
+      update({ isTyping: false });
       break;
 
     case 'error': {
       const requestId = typeof payload.request_id === 'string' ? payload.request_id : '';
       const errorMessage = typeof payload.message === 'string' ? payload.message : '';
       if (errorMessage) {
-        toast.error(errorMessage);
+        onError(errorMessage);
       }
-      updateChatStore((prev) => ({
+      update((prev) => ({
         messages: requestId ? prev.messages.filter((msg) => msg.id !== requestId) : prev.messages,
         isTyping: false,
       }));

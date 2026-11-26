@@ -2,46 +2,34 @@ import { useCallback, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
-  Share2,
   Cpu,
   Cable,
 } from 'lucide-react';
-import NetworkTopology from './NetworkTopology';
 import ModuleTopology from './ModuleTopology';
 import DeviceTopology from './DeviceTopology';
 import NodeDetailDrawer from './NodeDetailDrawer';
-import type { IDeviceNode, INetworkDevice } from '@/data/topology';
+import type { IDeviceNode } from '@/data/topology';
 
-type TabKey = 'network' | 'device' | 'module';
+type TabKey = 'device' | 'module';
 
 const TABS: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'module', label: '模块拓扑', icon: Cable },
   { key: 'device', label: '设备拓扑', icon: Cpu },
-  { key: 'network', label: '组网拓扑', icon: Share2 },
 ];
 
 export default function TopologyPage() {
   const [activeTab, setActiveTab] = useState<TabKey>('module');
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [selectedNode, setSelectedNode] = useState<INetworkDevice | IDeviceNode | null>(null);
+  const [selectedNode, setSelectedNode] = useState<IDeviceNode | null>(null);
   const [selectedDeviceUpdater, setSelectedDeviceUpdater] = useState<
     ((node: IDeviceNode) => void) | null
   >(null);
-  const [drawerTab, setDrawerTab] = useState<'network' | 'device'>('network');
-
-  const handleNetworkNodeSelect = (node: INetworkDevice) => {
-    setSelectedNode(node);
-    setDrawerTab('network');
-    setDrawerOpen(true);
-  };
-
   const handleDeviceNodeSelect = (
     node: IDeviceNode,
     updateNode: (node: IDeviceNode) => void,
   ) => {
     setSelectedNode(node);
     setSelectedDeviceUpdater(() => updateNode);
-    setDrawerTab('device');
     setDrawerOpen(true);
   };
 
@@ -84,17 +72,6 @@ export default function TopologyPage() {
         </TabsList>
 
         <AnimatePresence mode="wait">
-          <TabsContent value="network" key="network" className="mt-6">
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.2 }}
-            >
-              <NetworkTopology onNodeSelect={handleNetworkNodeSelect} />
-            </motion.div>
-          </TabsContent>
-
           <TabsContent value="device" key="device" className="mt-6">
             <motion.div
               initial={{ opacity: 0, y: 10 }}
@@ -127,7 +104,7 @@ export default function TopologyPage() {
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         node={selectedNode}
-        tab={drawerTab}
+        tab="device"
         onDeviceNodeUpdate={handleDeviceNodeUpdate}
       />
     </div>

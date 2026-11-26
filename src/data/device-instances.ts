@@ -76,7 +76,7 @@ function BuildLegacyDeviceInstance(node: IDeviceNode): IDeviceInstance {
     category: node.category,
     interfaceType: node.interfaceType,
     interfaceLabel: node.interfaceLabel,
-    status: node.status,
+    status: node.status === 'loading' ? 'offline' : node.status,
     serialNumber: node.serialNumber,
     address: node.address,
     description: node.description,

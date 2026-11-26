@@ -1,4 +1,5 @@
 /** 智能体配置 REST API — 代理至 zhos-claw 后端 (默认 :18800) */
+import { ct16AuthPost } from '@/api/client';
 
 export interface ModelInfo {
   index: number;
@@ -190,7 +191,10 @@ export async function getModels(): Promise<ModelsListResponse> {
   return request<ModelsListResponse>('/api/models');
 }
 
-export async function addModel(model: ModelPayload): Promise<ModelActionResponse> {
+export async function addModel(model: ModelPayload, credentialModel?: string): Promise<ModelActionResponse> {
+  if (credentialModel) {
+    return ct16AuthPost('/api/ct16/model-credentials/add', { ...model, credential_model: credentialModel });
+  }
   return request<ModelActionResponse>('/api/models', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -492,7 +496,11 @@ export async function testModel(index: number): Promise<TestModelResponse> {
 
 export async function testModelInline(
   params: TestModelInlineRequest,
+  credentialModel?: string,
 ): Promise<TestModelResponse> {
+  if (credentialModel) {
+    return ct16AuthPost('/api/ct16/model-credentials/test', { ...params, credential_model: credentialModel });
+  }
   return request<TestModelResponse>('/api/models/test-inline', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -502,7 +510,11 @@ export async function testModelInline(
 
 export async function fetchUpstreamModels(
   req: FetchModelsRequest,
+  credentialModel?: string,
 ): Promise<FetchModelsResponse> {
+  if (credentialModel) {
+    return ct16AuthPost('/api/ct16/model-credentials/fetch', { ...req, credential_model: credentialModel });
+  }
   return request<FetchModelsResponse>('/api/models/fetch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

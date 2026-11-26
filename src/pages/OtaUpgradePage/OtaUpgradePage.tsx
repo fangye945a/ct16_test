@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { cancelOtaUpload, completeOtaUpload, createOtaUpload, getOtaJob, getOtaUpload, retryOtaUpgrade, uploadOtaChunk } from '@/api/ota'
 import type { Ct16OtaUploadDto } from '@/api/types'
+import { CreateMockFirmware } from '@/data/mockFirmware'
 import { md5Blob } from '@/lib/md5'
 import { readOtaPackageFlag, type OtaPackageFlag } from '@/lib/ota-image'
 import { CircleAlert, Cpu, FileUp, RefreshCw, RotateCcw, ShieldCheck, Upload, XCircle } from 'lucide-react'
@@ -256,6 +257,10 @@ export default function OtaUpgradePage() {
             <FileUp className="mx-auto size-10 text-primary" />
             <p className="mt-3 text-sm">拖拽固件到此处，或 <button type="button" className="text-primary hover:underline disabled:cursor-not-allowed disabled:no-underline" disabled={isBusy} onClick={(event) => { event.stopPropagation(); openFilePicker() }}>点击选择</button></p>
             <p className="mt-1 text-xs text-muted-foreground">仅支持 CT16 Rockchip OTA .img 包；选择后将快速检查产品标识</p>
+            <Button type="button" variant="outline" size="sm" className="mt-3" disabled={isBusy}
+              onClick={(event) => { event.stopPropagation(); void selectFile(CreateMockFirmware()) }}>
+              使用演示固件
+            </Button>
             <input ref={fileInputRef} className="hidden" type="file" accept=".img" onChange={(event) => { const file = event.target.files?.[0]; if (file) void selectFile(file); event.currentTarget.value = '' }} />
           </div>
 
@@ -281,7 +286,7 @@ export default function OtaUpgradePage() {
             {status.log && <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap text-xs">{status.log}</pre>}
           </div>}
 
-          {phase === 'succeeded' && <div className="flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 p-3 text-sm text-success"><ShieldCheck className="size-4" />系统升级已完成，设备即将重启。</div>}
+          {phase === 'succeeded' && <div className="flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 p-3 text-sm text-success"><ShieldCheck className="size-4" />模拟升级已完成。</div>}
           {phase === 'failed' && <div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"><span className="flex items-center gap-2"><XCircle className="size-4" />系统升级失败</span>{status?.finalPath && <Button variant="outline" size="sm" onClick={() => void retryUpgrade()}><RotateCcw className="mr-1 size-3.5" />重新执行</Button>}</div>}
           {isBusy && <p className="flex items-center gap-2 text-xs text-muted-foreground"><RefreshCw className="size-3 animate-spin" />请勿关闭设备；浏览器刷新后可重新选择同一文件并确认上传以继续。</p>}
         </CardContent>

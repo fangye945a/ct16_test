@@ -17,7 +17,7 @@ async function validateZipSignature(file: File): Promise<void> {
   }
 }
 
-export type Ct16DeviceModelSyncStatus = "synced" | "unsynced";
+export type Ct16DeviceModelSyncStatus = "synced" | "unsynced" | "pending";
 
 export interface Ct16DeviceModelScenarioDto {
   name: string;
@@ -152,8 +152,24 @@ export interface Ct16DeviceInstanceDto {
   type: string;
   vendor: string;
   model: string;
-  devPoint: string;
+  location: string;
+  info: string;
   remark: string;
+  reportIntervalSec?: number;
+  interfaceConfigs: Record<string, unknown[]>;
+  interfaceTypes: Record<string, string>;
+  configurationError?: string;
+}
+
+export interface Ct16DeviceInstanceMutation {
+  name: string;
+  sn: string;
+  type: string;
+  vendor: string;
+  model: string;
+  location: string;
+  remark: string;
+  reportIntervalSec: number;
   interfaceConfigs: Record<string, unknown[]>;
   interfaceTypes: Record<string, string>;
 }
@@ -221,8 +237,13 @@ export async function getDeviceInstances(): Promise<Ct16DeviceInstanceDto[]> {
       type,
       vendor,
       model,
-      devPoint: typeof item.devPoint === "string" ? item.devPoint : "",
+      location: typeof item.location === "string" ? item.location : "",
+      info: typeof item.info === "string" ? item.info : "",
       remark: typeof item.remark === "string" ? item.remark : "",
+      reportIntervalSec:
+        typeof item.reportIntervalSec === "number"
+          ? item.reportIntervalSec
+          : undefined,
       interfaceConfigs,
       interfaceTypes,
     }];
@@ -230,7 +251,7 @@ export async function getDeviceInstances(): Promise<Ct16DeviceInstanceDto[]> {
 }
 
 export async function createDeviceInstance(
-  request: Ct16DeviceInstanceDto,
+  request: Ct16DeviceInstanceMutation,
 ): Promise<Ct16DeviceInstanceDto> {
   const response = await ct16AuthRequest("/api/device-instances", {
     method: "POST",
@@ -242,7 +263,7 @@ export async function createDeviceInstance(
 
 export async function updateDeviceInstance(
   sn: string,
-  request: Ct16DeviceInstanceDto,
+  request: Ct16DeviceInstanceMutation,
 ): Promise<Ct16DeviceInstanceDto> {
   const response = await ct16AuthRequest(
     `/api/device-instances/${encodeURIComponent(sn)}`,
@@ -423,6 +444,22 @@ export async function exportDeviceModel(id: string): Promise<Blob> {
     {
       method: "GET",
     },
+  );
+  return response.blob();
+}
+
+export async function exportDeviceModelConfig(id: string): Promise<Blob> {
+  const response = await ct16AuthRequest(
+    `/api/device-models/${encodeURIComponent(id)}/config`,
+    { method: "GET" },
+  );
+  return response.blob();
+}
+
+export async function exportDeviceModelConfigPackage(id: string): Promise<Blob> {
+  const response = await ct16AuthRequest(
+    `/api/device-models/${encodeURIComponent(id)}/config-package`,
+    { method: "GET" },
   );
   return response.blob();
 }

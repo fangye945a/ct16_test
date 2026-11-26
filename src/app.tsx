@@ -11,15 +11,17 @@ import OtaUpgradePage from '@/modules/ota'
 import NodeRedPage from '@/modules/nodered'
 import AgentPage from '@/modules/agent'
 import SettingsPage from '@/modules/settings'
+import SoftbusPage from '@/modules/softbus'
 import NetworkSettingsPage from '@/modules/network'
 import DeviceModelPage from '@/modules/device-models'
 import CloudServicePage from '@/modules/cloud'
-import EdgeProjectPage from '@/modules/edge-projects'
-import BatchOperationsPage from '@/pages/BatchOperationsPage/BatchOperationsPage'
+import ApplicationUpgradePage from '@/modules/app-upgrade'
 import { getSystemAppearance } from '@/api/appearance'
 import { applyCt16Appearance, CT16_APPEARANCE_EVENT, getCt16Appearance, getCt16Favicon } from '@/lib/appearance'
-import { Toaster } from '@/components/ui/sonner'
+import EdgeProjectPage from '@/modules/edge-projects'
+import BatchOperationsPage from '@/pages/BatchOperationsPage/BatchOperationsPage'
 import { installMockRuntime } from '@/api/mockRuntime'
+import { Toaster } from '@/components/ui/sonner'
 
 installMockRuntime()
 
@@ -67,14 +69,16 @@ export default function App() {
           <Route path="topology" element={<TopologyPage />} />
           <Route path="logs" element={<LogsPage />} />
           <Route path="ota" element={<OtaUpgradePage />} />
+          <Route path="app-upgrade" element={<ApplicationUpgradePage />} />
           <Route path="nodered" element={<NodeRedPage />} />
           <Route path="agent" element={<AgentPage />} />
           <Route path="device-models" element={<DeviceModelPage />} />
           <Route path="settings" element={<SettingsPage />} />
+          <Route path="softbus" element={<SoftbusPage />} />
           <Route path="network" element={<NetworkSettingsPage />} />
-          <Route path="northbound-platforms" element={<CloudServicePage />} />
           <Route path="edge-projects" element={<EdgeProjectPage />} />
           <Route path="batch-operations" element={<BatchOperationsPage />} />
+          <Route path="northbound-platforms" element={<CloudServicePage />} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />
       </Routes>

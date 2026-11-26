@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -28,6 +27,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
+import { MockFlowCanvas } from './MockFlowCanvas';
 import { useSidebar } from '@/components/ui/sidebar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -43,18 +43,14 @@ import { startNodeChatRuntime, newChatSession, sendChatMessage, sendStopSignal }
 import { useChatStore } from './device-nodes/chat/useChatStore';
 import type { ChatAttachment } from './device-nodes/chat/types';
 
-const EDITOR_PATH = import.meta.env.VITE_NODE_RED_PATH || '/node-red/';
+const EDITOR_PATH = `${import.meta.env.BASE_URL}#/nodered`;
 const HEALTH_INTERVAL_MS = 15000;
 const HEALTH_TIMEOUT_MS = 5000;
 const HEALTH_FAILURE_THRESHOLD = 3;
-const LOAD_TIMEOUT_MS = 20000;
+const LOAD_TIMEOUT_MS = 150;
 const FLOW_SKILL_PREFIX = '使用 nodered-flow-generator技能生成nodered流程';
 
 type SheetMode = 'flow' | 'nodes';
-
-function EnsureTrailingSlash(value: string): string {
-  return value.endsWith('/') ? value : `${value}/`;
-}
 
 function getAttachmentExtension(attachment: ChatAttachment): string {
   const fromName = attachment.filename?.split('.').pop()?.toLowerCase();
@@ -401,8 +397,8 @@ function FlowAssistant({ onApplied, onCollapse }: { onApplied: () => void; onCol
 export default function NodeRedPage() {
   const { setOpenMobile } = useSidebar();
   const [searchParams, setSearchParams] = useSearchParams();
-  const editorUrl = useMemo(() => EnsureTrailingSlash(EDITOR_PATH), []);
-  const apiUrl = useMemo(() => EnsureTrailingSlash(EDITOR_PATH), []);
+  const editorUrl = EDITOR_PATH;
+  const apiUrl = "/node-red/";
   const currentSheet: SheetMode = searchParams.get('sheet') === 'nodes' ? 'nodes' : 'flow';
   const [loadKey, setLoadKey] = useState(0);
   const [isEditorLoading, setIsEditorLoading] = useState(true);
@@ -438,6 +434,6 @@ export default function NodeRedPage() {
 
   return <section className="flex h-[calc(100dvh-5.25rem)] min-h-[620px] flex-col gap-1">
     <header className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-border px-1"><div className="flex items-center gap-1"><Button variant={currentSheet === 'flow' ? 'default' : 'ghost'} size="sm" onClick={() => selectSheet('flow')}><Workflow className="size-3.5" />流式编程</Button><Button variant={currentSheet === 'nodes' ? 'default' : 'ghost'} size="sm" onClick={() => selectSheet('nodes')}><Settings2 className="size-3.5" />节点创建</Button></div>{currentSheet === 'flow' && <div className="flex items-center gap-2"><Badge variant="outline" className={connectionState === 'connected' ? 'border-success/30 bg-success/5 text-success' : connectionState === 'disconnected' ? 'border-destructive/30 bg-destructive/5 text-destructive' : 'text-muted-foreground'}>{connectionState === 'connected' ? '服务已连接' : connectionState === 'disconnected' ? '服务已断开' : '正在连接'}</Badge><Button variant="outline" size="sm" asChild><a href={editorUrl} target="_blank" rel="noreferrer"><ExternalLink className="size-3.5" />单独打开流式编程</a></Button></div>}</header>
-    <div className="min-h-0 flex-1">{currentSheet === 'flow' ? <div className="relative flex h-full overflow-hidden rounded-lg border border-border/60 bg-card shadow-sm"><div className="relative min-w-0 flex-1">{isEditorLoading && <div className="absolute inset-0 z-10 grid place-items-center bg-card"><div className="text-center"><LoaderCircle className="mx-auto size-5 animate-spin text-primary" /><p className="mt-2 text-xs text-muted-foreground">正在加载工作台</p></div></div>}<iframe key={loadKey} title="可视化流程编辑器" src={editorUrl} className="h-full w-full border-0 bg-card" onLoad={() => setIsEditorLoading(false)} onError={() => { setIsEditorLoading(false); setConnectionState('disconnected'); }} />{connectionState === 'disconnected' && !isEditorLoading && <div className="absolute bottom-4 right-4 flex items-center gap-2 rounded-md border border-destructive/20 bg-card p-2 shadow-sm"><Unplug className="size-4 text-destructive" /><span className="text-xs">连接已断开</span><Button size="sm" variant="outline" className="h-7" onClick={reloadEditor}><RefreshCw className="size-3" />重连</Button></div>}</div>{!isAssistantCollapsed ? <div className="w-[360px] min-w-72 max-w-[45%] resize-x overflow-auto border-l border-border/60"><FlowAssistant onApplied={reloadEditor} onCollapse={() => setIsAssistantCollapsed(true)} /></div> : <Tooltip><TooltipTrigger asChild><Button variant="secondary" size="icon" className="absolute right-3 top-3 z-20 size-8 shadow-sm" onClick={() => setIsAssistantCollapsed(false)} aria-label="展开 AI 编程助手"><ChevronLeft className="size-4" /></Button></TooltipTrigger><TooltipContent side="left">展开 AI 编程助手</TooltipContent></Tooltip>}</div> : <DeviceNodesWorkspace />}</div>
+    <div className="min-h-0 flex-1">{currentSheet === 'flow' ? <div className="relative flex h-full overflow-hidden rounded-lg border border-border/60 bg-card shadow-sm"><div className="relative min-w-0 flex-1">{isEditorLoading && <div className="absolute inset-0 z-10 grid place-items-center bg-card"><div className="text-center"><LoaderCircle className="mx-auto size-5 animate-spin text-primary" /><p className="mt-2 text-xs text-muted-foreground">正在加载工作台</p></div></div>}<MockFlowCanvas key={loadKey} />{connectionState === 'disconnected' && !isEditorLoading && <div className="absolute bottom-4 right-4 flex items-center gap-2 rounded-md border border-destructive/20 bg-card p-2 shadow-sm"><Unplug className="size-4 text-destructive" /><span className="text-xs">连接已断开</span><Button size="sm" variant="outline" className="h-7" onClick={reloadEditor}><RefreshCw className="size-3" />重连</Button></div>}</div>{!isAssistantCollapsed ? <div className="w-[360px] min-w-72 max-w-[45%] resize-x overflow-auto border-l border-border/60"><FlowAssistant onApplied={reloadEditor} onCollapse={() => setIsAssistantCollapsed(true)} /></div> : <Tooltip><TooltipTrigger asChild><Button variant="secondary" size="icon" className="absolute right-3 top-3 z-20 size-8 shadow-sm" onClick={() => setIsAssistantCollapsed(false)} aria-label="展开 AI 编程助手"><ChevronLeft className="size-4" /></Button></TooltipTrigger><TooltipContent side="left">展开 AI 编程助手</TooltipContent></Tooltip>}</div> : <DeviceNodesWorkspace />}</div>
   </section>;
 }

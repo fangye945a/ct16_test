@@ -23,6 +23,7 @@ export interface TestInlineParams {
   apiKey: string;
   authMethod: string;
   modelIndex?: number;
+  credentialModel?: string;
 }
 
 interface TestModelDialogProps {
@@ -62,7 +63,7 @@ export function TestModelDialog({
           auth_method: inlineParams.authMethod || undefined,
           model_index: inlineParams.modelIndex,
         };
-        res = await testModelInline(req);
+        res = await testModelInline(req, inlineParams.credentialModel);
       } else if (model) {
         res = await testModel(model.index);
       } else {

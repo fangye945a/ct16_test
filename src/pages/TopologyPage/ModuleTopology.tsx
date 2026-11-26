@@ -12,6 +12,7 @@ import {
 import {
   Cpu,
   Wifi,
+  WifiOff,
   Bluetooth,
   Radio,
   Network,
@@ -600,6 +601,7 @@ function NMEAControlPanel({ slot }: { slot: ModuleSlotData }) {
 type WirelessOption = { key: string; label: string; icon: React.ComponentType<{ className?: string }>; color: string };
 
 const SLOT1_OPTIONS: WirelessOption[] = [
+  { key: 'none', label: '未接入', icon: WifiOff, color: '#9CA3AF' },
   { key: '4g', label: '4G 模块', icon: Radio, color: '#6366F1' },
   { key: 'wifi', label: 'WiFi 模块', icon: Wifi, color: '#00B894' },
 ];
@@ -630,6 +632,10 @@ function WirelessSlotCard({
   };
   const SelectedIcon = selected.icon;
   const isPending = selected.key === 'pending';
+  const isNone = selected.key === 'none';
+  const isNearComm = selected.key === 'ble' || selected.key === 'sle';
+  const isRunning = !isPending && !isNone && (!isNearComm || details?.running === true);
+  const displayColor = isRunning ? selected.color : '#9CA3AF';
   const detailLabel = selected.key === '4g' || selected.key === 'wifi' ? 'IP 地址' : 'MAC 地址';
   const detailValue = selected.key === '4g' || selected.key === 'wifi'
     ? details?.ipAddress || '--'
@@ -646,7 +652,7 @@ function WirelessSlotCard({
   return (
     <div
       className={`w-full rounded-2xl border p-3 text-left ${
-        isPending
+        isPending || isNone || !isRunning
           ? 'border-dashed border-[#E5E7EB] bg-[#F9FAFB]/50'
           : 'border-[#F3F4F6] bg-[#F9FAFB]'
       }`}
@@ -655,26 +661,26 @@ function WirelessSlotCard({
         <Badge variant="outline" className="rounded-full border-[#E5E7EB] bg-white px-2 py-0 text-xs font-black text-[#6B7280]">
           {slotLabel}
         </Badge>
-        {!isPending && <span className="size-2 rounded-full bg-[#00B894] animate-pulse" />}
-        {isPending && <span className={`size-2 rounded-full ${loadFailed ? 'bg-[#F97316]' : 'bg-[#9CA3AF]'}`} />}
+        {isRunning && <span className="size-2 rounded-full bg-[#00B894] animate-pulse" />}
+        {!isRunning && <span className={`size-2 rounded-full ${loadFailed && isPending ? 'bg-[#F97316]' : 'bg-[#9CA3AF]'}`} />}
       </div>
       <div className="mb-3 flex items-center gap-3">
         <div
           className="flex size-11 items-center justify-center rounded-2xl"
-          style={{ backgroundColor: `${selected.color}18` }}
+          style={{ backgroundColor: `${displayColor}18` }}
         >
-          <div style={{ color: selected.color }}>
+          <div style={{ color: displayColor }}>
             <SelectedIcon className={`size-5 ${isPending && !loadFailed ? 'animate-spin' : ''}`} />
           </div>
         </div>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-black text-[#111827]">{selected.label}</div>
-          {details?.version && (
+          {isRunning && details?.version && (
             <div className="mt-0.5 truncate text-xs font-bold text-[#9CA3AF]">版本 {details.version}</div>
           )}
         </div>
       </div>
-      {!isPending && (
+      {isRunning && (
         <div className="space-y-2 rounded-xl border border-white/80 bg-white px-3 py-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2">
@@ -695,6 +701,12 @@ function WirelessSlotCard({
           </div>
         </div>
       )}
+      {isNearComm && !isRunning && (
+        <div className="rounded-xl border border-dashed border-[#E5E7EB] bg-white px-3 py-3 text-xs font-bold text-[#9CA3AF]">
+          模块未运行
+        </div>
+      )}
+      {isNone && <div className="text-xs font-medium text-[#9CA3AF]">当前槽位未接入 4G/WiFi 模块</div>}
       {isPending && (
         <div className={`text-xs font-medium ${loadFailed ? 'text-[#F97316]' : 'text-[#9CA3AF]'}`}>
           {loadFailed ? '请检查设备后端服务或模块配置文件' : '正在读取模块配置...'}
@@ -736,40 +748,44 @@ function MainControlUnit({
   ];
 
   return (
-    <Card className="p-6 rounded-[48px] border border-[#F3F4F6] shadow-sm bg-white flex flex-col">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
+    <Card className="min-w-0 p-6 rounded-[48px] border border-[#F3F4F6] shadow-sm bg-white flex flex-col">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
           <div className="size-8 rounded-xl bg-[#1F2937]/5 flex items-center justify-center">
             <Cpu className="size-4 text-[#1F2937]" />
           </div>
-          <div>
-            <div className="text-base font-black text-[#111827]">主模块</div>
-            <div className="text-sm font-bold text-[#9CA3AF] uppercase tracking-wider">CT16 控制器 · 无线扩展</div>
+          <div className="min-w-0">
+            <div className="text-base font-black leading-5 text-[#111827]">主模块</div>
+            <div className="text-sm font-bold leading-5 text-[#9CA3AF] uppercase tracking-wider">CT16 控制器 · 无线扩展</div>
           </div>
         </div>
-        <Badge className="text-xs font-black rounded-full bg-[#00B894]/10 text-[#00B894] border-[#00B894]/20">
+        <Badge className="self-start text-xs font-black rounded-full bg-[#00B894]/10 text-[#00B894] border-[#00B894]/20">
           在线
         </Badge>
       </div>
 
-      <div className="rounded-[32px] border border-[#F3F4F6] bg-[#F9FAFB] p-5">
-        <div className="mb-4 flex items-center justify-between gap-3">
+      <div className="min-w-0 rounded-[32px] border border-[#F3F4F6] bg-[#F9FAFB] p-5">
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-3">
-          <div className="size-10 rounded-2xl bg-[#00B894]/10 flex items-center justify-center shrink-0">
-            <Cpu className="size-5 text-[#00B894]" />
-          </div>
+            <div className="size-10 rounded-2xl bg-[#00B894]/10 flex items-center justify-center shrink-0">
+              <Cpu className="size-5 text-[#00B894]" />
+            </div>
             <div className="min-w-0">
-            <div className="text-base font-black text-[#111827]">CT16 在鸿控制器</div>
-              <div className="mt-0.5 text-sm font-bold text-[#9CA3AF]">主控单元</div>
+              <div className="text-base font-black leading-5 text-[#111827]">CT16 在鸿控制器</div>
+              <div className="mt-0.5 text-sm font-bold leading-5 text-[#9CA3AF]">主控单元</div>
             </div>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="grid w-full grid-cols-5 gap-2 sm:w-auto sm:flex sm:items-center sm:gap-2.5">
             {MAIN_MODULE_LEDS.map((led) => {
-              const label = led.label === 'BLE' && wirelessTopology?.slot2.type === 'sle' ? 'SLE' : led.label;
+              const isNearCommLed = led.label === 'BLE';
+              const nearCommRunning = wirelessTopology?.slot2.running === true;
+              const label = isNearCommLed && wirelessTopology?.slot2.type === 'sle' ? 'SLE' : led.label;
+              const dot = isNearCommLed && !nearCommRunning ? 'bg-[#9CA3AF]' : led.dot;
+              const flash = led.flash && (!isNearCommLed || nearCommRunning);
               return (
-                <div key={led.label} className="flex flex-col items-center gap-1.5">
-                  <span className={`size-2.5 rounded-full ${led.dot} ${led.flash ? 'animate-pulse' : ''}`} />
-                  <span className="text-xs font-black text-[#9CA3AF]">{label}</span>
+                <div key={led.label} className="flex min-w-0 flex-col items-center gap-1.5">
+                  <span className={`size-2.5 rounded-full ${dot} ${flash ? 'animate-pulse' : ''}`} />
+                  <span className="text-center text-xs font-black leading-4 text-[#9CA3AF]">{label}</span>
                 </div>
               );
             })}
@@ -1022,7 +1038,7 @@ export default function ModuleTopology() {
         const slot2 = modules.slot2;
         return {
           slot1: { type: modules.slot1 },
-          slot2: { type: slot2 },
+          slot2: { type: slot2, running: false },
         } as Ct16WirelessTopologyDto;
       });
       const [ov, ns, wt] = await Promise.allSettled([
@@ -1133,10 +1149,10 @@ export default function ModuleTopology() {
     return (
       <div className="space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-4">
+          <div className="min-w-0 lg:col-span-4">
             <MainControlUnit {...mainControlProps} />
           </div>
-          <div className="lg:col-span-8">
+          <div className="min-w-0 lg:col-span-8">
             <Card className="p-6 rounded-[48px] border border-[#F3F4F6] shadow-sm bg-white">
               <div className="flex items-center gap-3 mb-5">
                 <div className="size-8 rounded-xl bg-[#1F2937]/5 flex items-center justify-center">
@@ -1164,10 +1180,10 @@ export default function ModuleTopology() {
     return (
       <div className="space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-4">
+          <div className="min-w-0 lg:col-span-4">
             <MainControlUnit {...mainControlProps} />
           </div>
-          <div className="lg:col-span-8">
+          <div className="min-w-0 lg:col-span-8">
             <Card className="p-6 rounded-[48px] border border-[#F3F4F6] shadow-sm bg-white">
               <div className="flex items-center gap-3 mb-5">
                 <div className="size-8 rounded-xl bg-[#F97316]/10 flex items-center justify-center">
@@ -1203,12 +1219,12 @@ export default function ModuleTopology() {
       {/* Device structure */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Main control + wireless */}
-        <div className="lg:col-span-4">
+        <div className="min-w-0 lg:col-span-4">
           <MainControlUnit {...mainControlProps} />
         </div>
 
         {/* Right: IO expansion modules */}
-        <div className="lg:col-span-8">
+        <div className="min-w-0 lg:col-span-8">
           <Card className="p-6 rounded-[48px] border border-[#F3F4F6] shadow-sm bg-white">
             <div className="flex items-center gap-3 mb-5">
               <div className="size-8 rounded-xl bg-[#1F2937]/5 flex items-center justify-center">

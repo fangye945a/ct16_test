@@ -210,6 +210,7 @@ function PinSimulatorPanel({ node, htmlContent, jsContent }: DeviceSimulatorPane
           setLegacyPinValues(init)
         }
       })
+
   }, [node.code])
 
   const handleSimulate = useCallback(async () => {

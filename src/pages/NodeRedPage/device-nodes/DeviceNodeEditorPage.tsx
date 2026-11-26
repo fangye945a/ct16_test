@@ -198,6 +198,7 @@ export function DeviceNodeEditorPage({ mode, nodeCode, onBack, onSimulate }: Dev
       return;
     }
     void refreshLeftPanel({ code: nodeCode, showLoading: true });
+
   }, [nodeCode]);
 
   useEffect(() => {

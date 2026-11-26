@@ -103,7 +103,8 @@ export interface Ct16ModuleListDto {
 }
 
 export interface Ct16WirelessSlotTopologyDto {
-  type: 'wifi' | '4g' | 'ble' | 'sle'
+  type: 'none' | 'wifi' | '4g' | 'ble' | 'sle'
+  running?: boolean
   ipAddress?: string
   signalStrength?: string
   broadcastName?: string
@@ -185,13 +186,15 @@ export interface Ct16NmeaResponseDto {
 
 // ===== 组网拓扑 / 系统拓扑 DTO =====
 
+export type Ct16NetworkRole = 'master' | 'slave' | 'unknown'
+
 export interface Ct16NetworkDeviceDto {
   devId: string
   devName: string
   devVersion: string
   deviceType: string
   onlineStatus: boolean
-  role: 'master' | 'slave'
+  role: Ct16NetworkRole
   isLocal: boolean
 }
 
@@ -202,6 +205,7 @@ export interface Ct16NetworkDeviceListDto {
 }
 
 export interface Ct16CustomNetworkDeviceDto extends Ct16NetworkDeviceDto {
+  sn?: string // 设备编号；兼容未返回该字段的旧后端
   customData: string // base64 编码的自定义数据
 }
 
@@ -217,6 +221,7 @@ export interface Ct16NetworkGlobalDto {
   netMode: string
   dnsServers: string
   brMembers: string
+  effectiveDns?: string[]
 }
 
 export interface Ct16NetworkIfaceDto {
@@ -226,12 +231,14 @@ export interface Ct16NetworkIfaceDto {
   addressMode: string
   ipAddress: string
   runtimeIpAddress?: string
+  runtimeSubnetMask?: string
   runtimeGateway?: string
   subnetMask: string
   gateway: string
   dnsPrimary: string
   dnsSecondary: string
   effectiveDns?: string[]
+  dnsSource?: string
   metric: string
   defaultRoute: boolean
   ssid?: string
@@ -260,7 +267,7 @@ export interface Ct16NetworkApplyDto {
 }
 
 export interface Ct16WirelessModulesDto {
-  slot1: 'wifi' | '4g'
+  slot1: 'none' | 'wifi' | '4g'
   slot2: 'ble' | 'sle'
 }
 
@@ -282,6 +289,9 @@ export interface Ct16TimezoneListDto {
   offsets: Record<string, number>
 }
 
+export const ESOFTBUS_INTERFACES = ['eth0', 'eth1', 'br0', 'wlan0', 'usbeth0'] as const
+export type EsoftbusInterface = typeof ESOFTBUS_INTERFACES[number]
+
 export interface Ct16EsoftbusSettingsDto {
   master: 0 | 1
   deviceId: string
@@ -290,12 +300,13 @@ export interface Ct16EsoftbusSettingsDto {
   hardwareCfgFile: string
   dbRootPath: string
   regionName: string
-  interfaces: { eth0: string; eth1: string }
+  interfaces: Record<EsoftbusInterface, string>
+  localIpAddress?: string // 软总线配置网卡的实时 IPv4 地址，只读
   configPath: string
   hardwareConfigPath: string
 }
 
-export type Ct16EsoftbusSettingsUpdateDto = Omit<Ct16EsoftbusSettingsDto, 'hardwareCfgFile' | 'configPath' | 'hardwareConfigPath'>
+export type Ct16EsoftbusSettingsUpdateDto = Omit<Ct16EsoftbusSettingsDto, 'hardwareCfgFile' | 'configPath' | 'hardwareConfigPath' | 'localIpAddress'>
 
 // ===== 认证 DTO =====
 
@@ -342,4 +353,72 @@ export interface Ct16CreateOtaUploadDto {
 	fileName: string
 	fileSize: number
 	lastModified: number
+}
+
+// ===== 应用程序升级 DTO =====
+
+export interface Ct16ApplicationProcessDto {
+  name: string
+  status: 'running' | 'stopped' | 'unknown'
+  pid?: number
+  autoStart: boolean
+  dependsOn: string[] | null
+  memoryBytes: number | null
+  cpuPercent: number | null
+}
+
+export interface Ct16ApplicationProcessSettingsDto {
+  autoStart: boolean
+  restart: boolean
+  delayMs: number
+  dependsOn: string[] | null
+  revision: string
+  lifecycleSupported: boolean
+}
+
+export interface Ct16ApplicationInfoDto {
+  packageName: string
+  version: string
+  processes: Ct16ApplicationProcessDto[]
+  status: 'running' | 'stopped' | 'partial' | 'unknown'
+  memoryBytes: number | null
+  cpuPercent: number | null
+}
+
+export interface Ct16ApplicationControlDto {
+  id: string
+  packageName: string
+  processName?: string
+  action: 'start' | 'stop'
+  status: 'running' | 'succeeded' | 'failed'
+  currentProcess?: string
+  error?: string
+}
+
+export interface Ct16ApplicationListDto {
+  apps: Ct16ApplicationInfoDto[]
+  totalCount: number
+}
+
+export interface Ct16ApplicationUpgradeDto {
+  id: string
+  fileName: string
+  fileSize: number
+  lastModified: number
+  receivedSize: number
+  status: 'uploading' | 'validating' | 'stopping' | 'replacing' | 'starting' | 'succeeded' | 'failed' | 'rolled_back'
+  operator: string
+  packageName?: string
+  version?: string
+  error?: string
+  log?: string
+  rolledBack: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Ct16CreateApplicationUploadDto {
+  fileName: string
+  fileSize: number
+  lastModified: number
 }

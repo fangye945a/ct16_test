@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -26,6 +27,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  QrCode,
   RotateCcw,
   Search,
   ShieldAlert,
@@ -46,9 +48,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { LimitedInput, LimitedTextarea } from "./LimitedText";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Progress } from "@/components/ui/progress";
 import {
   Select,
@@ -118,16 +120,21 @@ import {
   type Ct16DeviceModelDto,
   type Ct16DeviceModelScenarioDto,
 } from "@/api/deviceModels";
+import { publishDeviceModelMarketModel, syncDeviceModelMarketStatuses } from "@/api/deviceModelMarket";
 import { getModules } from "@/api/topology";
 import { getSystemOverview } from "@/api/overview";
 import type { Ct16ModuleInfoDto } from "@/api/types";
-import BatchDeviceImportDialog from "@/pages/BatchOperationsPage/BatchDeviceImportDialog";
+import BatchDeviceImportDialog from "@/pages/DeviceModelPage/BatchDeviceImportDialog";
+import DeviceModelMarketDialog from "@/pages/DeviceModelPage/DeviceModelMarketDialog";
+import { DownloadDeviceExport, NormalizeCanConfig, ValidateCanConfig } from "@/pages/DeviceModelPage/deviceBatchImport";
+import DeviceModelOpticalTransferDialog from "@/pages/DeviceModelPage/DeviceModelOpticalTransferDialog";
 import type {
   IDeviceBatchImportDevice,
   IDeviceBatchImportModel,
   IDeviceBatchImportResult,
-} from "@/pages/BatchOperationsPage/deviceBatchImport";
+} from "@/pages/DeviceModelPage/deviceBatchImport";
 import { GetDsdkErrorDefinition } from "@/services/dsdkErrorCodes";
+import { getSessionToken } from "@/api/client";
 
 function DateTimeText({ value }: { value: string }) {
   const formattedValue = value
@@ -187,7 +194,7 @@ function ToBatchImportModel(model: Ct16DeviceModelDto): IDeviceBatchImportModel 
 function splitTags(value: string): string[] {
   return value
     .split(/[,，]/)
-    .map((tag) => limitUtf8Bytes(tag.trim(), 32))
+    .map((tag) => tag.trim())
     .filter(Boolean);
 }
 
@@ -195,57 +202,9 @@ function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).length;
 }
 
-function limitUtf8Bytes(value: string, maxBytes: number): string {
-  if (utf8ByteLength(value) <= maxBytes) return value;
-  let result = "";
-  for (const character of value) {
-    if (utf8ByteLength(result + character) > maxBytes) break;
-    result += character;
-  }
-  return result;
-}
-
-function limitTagInput(value: string): string {
-  return value
-    .split(/[,，]/)
-    .slice(0, 5)
-    .map((tag) => limitUtf8Bytes(tag, 32))
-    .join(",");
-}
-
-function previewDeviceInfoWithoutRemark(
-  interfaces: Ct16DeviceModelInterfaceDto[],
-  configs: Record<string, string[]>,
-): string {
-  const runtimeInfo: Record<string, unknown> = {};
-  for (const item of interfaces) {
-    const values = configs[item.id] ?? [];
-    const interfaceType = item.type.trim().toUpperCase();
-    if (interfaceType === "RS485") {
-      runtimeInfo.ifType = "rs485";
-      if (values[1]) runtimeInfo.rs485Channel = Number(values[1]);
-      if (values[6] !== undefined && values[6] !== "") runtimeInfo.devAddr = Number(values[6]);
-    } else if (interfaceType === "RS232") {
-      runtimeInfo.ifType = "rs232";
-      if (values[1]) runtimeInfo.rs232Channel = Number(values[1]);
-      if (values[6] !== undefined && values[6] !== "") runtimeInfo.devAddr = Number(values[6]);
-    } else if (["TCP_CLIENT", "TCP_SERVER", "UDP"].includes(interfaceType)) {
-      runtimeInfo.ifType =
-        interfaceType === "TCP_CLIENT"
-          ? "tcpClient"
-          : interfaceType === "TCP_SERVER"
-            ? "tcpServer"
-            : "udp";
-      if (values[0]) runtimeInfo.ipAddr = values[0];
-      if (values[1]) runtimeInfo.port = Number(values[1]);
-      if (values[2] !== undefined && values[2] !== "") runtimeInfo.devAddr = Number(values[2]);
-    } else if (["DI", "DO", "DO", "CI", "CO", "VI", "VO"].includes(interfaceType)) {
-      runtimeInfo[item.id] = [Number(values[0]), Number(values[1])];
-    } else {
-      runtimeInfo[item.id] = values;
-    }
-  }
-  return JSON.stringify(runtimeInfo);
+function isTagInputAllowed(value: string): boolean {
+  const tags = value.split(/[,，]/);
+  return tags.length <= 5 && tags.every((tag) => utf8ByteLength(tag) <= 32);
 }
 
 function deviceModelTriadKey(model: Ct16DeviceModelDto): string | null {
@@ -269,6 +228,7 @@ const legacyCommunicationInterfaceIDs: Record<string, string> = {
   tcpClient: "TCP_CLIENT",
   tcpServer: "TCP_SERVER",
   udp: "UDP",
+  can: "CAN",
 };
 
 function normalizeInstanceInterfaceConfigs(
@@ -338,6 +298,7 @@ function ConfirmDeleteDialog({
 
 function SyncStatus({ model }: { model: Ct16DeviceModelDto }) {
   const synced = model.syncStatus === "synced";
+  const pending = model.syncStatus === "pending";
   return (
     <Badge
       className={
@@ -351,7 +312,7 @@ function SyncStatus({ model }: { model: Ct16DeviceModelDto }) {
       ) : (
         <CloudOff className="size-2.5 mr-1" />
       )}
-      {synced ? "已同步" : "未同步"}
+      {synced ? "已同步" : pending ? "待审核" : "未同步"}
     </Badge>
   );
 }
@@ -934,28 +895,20 @@ function ScenarioSelectionField({
           <div className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="custom-scenario-name">场景名称</Label>
-              <Input
+              <LimitedInput
                 id="custom-scenario-name"
                 value={customName}
-                onChange={(event) =>
-                  setCustomName(
-                    limitUtf8Bytes(event.target.value, customScenarioNameMaxBytes),
-                  )
-                }
-                maxLength={customScenarioNameMaxBytes}
+                onValueChange={setCustomName}
+                maxBytes={customScenarioNameMaxBytes}
                 placeholder="例如 港口装卸场景（最多 32 字节）"
               />
             </div>
             <div className="space-y-2">
               <Label htmlFor="custom-scenario-identifier">场景标识符</Label>
-              <Input
+              <LimitedInput
                 id="custom-scenario-identifier"
                 value={customIdentifier}
-                onChange={(event) =>
-                  setCustomIdentifier(
-                    event.target.value.slice(0, customScenarioIdentifierMaxLength),
-                  )
-                }
+                onValueChange={setCustomIdentifier}
                 maxLength={customScenarioIdentifierMaxLength}
                 placeholder="例如 port-handling（最多 32 字符）"
               />
@@ -1061,6 +1014,8 @@ function ModelIcon({
       src={model.iconUrl}
       alt="模型图标"
       className={`${className} object-cover`}
+      loading="eager"
+      decoding="async"
     />
   ) : (
     <Database className={`${className} text-primary`} />
@@ -1105,6 +1060,8 @@ async function toModelIconFile(file: File): Promise<File> {
 }
 
 const modelIconSize = 400;
+const modelIconMinZoom = 0.1;
+const modelIconMaxZoom = 4;
 
 function IconCropDialog({
   open,
@@ -1136,12 +1093,12 @@ function IconCropDialog({
     next: { x: number; y: number },
   ) => ({
     x: Math.min(
-      0,
-      Math.max(modelIconSize - target.naturalWidth * scale, next.x),
+      Math.max(0, modelIconSize - target.naturalWidth * scale),
+      Math.max(Math.min(0, modelIconSize - target.naturalWidth * scale), next.x),
     ),
     y: Math.min(
-      0,
-      Math.max(modelIconSize - target.naturalHeight * scale, next.y),
+      Math.max(0, modelIconSize - target.naturalHeight * scale),
+      Math.max(Math.min(0, modelIconSize - target.naturalHeight * scale), next.y),
     ),
   });
 
@@ -1232,6 +1189,24 @@ function IconCropDialog({
     );
   };
 
+  const handleWheel = useEffectEvent((event: WheelEvent) => {
+    if (!image || event.deltaY === 0) return;
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? modelIconSize : 1;
+    const delta = Math.max(-100, Math.min(100, event.deltaY * unit));
+    handleZoom(
+      Math.max(modelIconMinZoom, Math.min(modelIconMaxZoom, zoom * Math.exp(-delta * 0.002))),
+    );
+  });
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!open || !image || !canvas) return;
+    // 使用非被动监听，缩放图标时阻止滚轮带动弹框滚动。
+    canvas.addEventListener("wheel", handleWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", handleWheel);
+  }, [open, image]);
+
   const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!image) return;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -1277,10 +1252,12 @@ function IconCropDialog({
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
-      <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto border-border/40 bg-card/95">
+      <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto border-border/40 bg-card">
         <DialogHeader>
           <DialogTitle>裁切模型图标</DialogTitle>
-          <DialogDescription>仅保存 400×400 的 PNG 图标。</DialogDescription>
+          <DialogDescription>
+            滚轮缩放，拖动调整位置；保存为 400×400 的 PNG 图标。
+          </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="mx-auto w-full max-w-xs overflow-hidden rounded-md border border-border/60 bg-muted/40">
@@ -1336,8 +1313,8 @@ function IconCropDialog({
             </div>
             <Slider
               value={[zoom]}
-              min={1}
-              max={4}
+              min={modelIconMinZoom}
+              max={modelIconMaxZoom}
               step={0.01}
               disabled={!image}
               onValueChange={([nextZoom]) => handleZoom(nextZoom)}
@@ -1613,6 +1590,10 @@ function AddModelDialog({
       toast.error("模型描述不能超过 1024 字节");
       return;
     }
+    if (!isTagInputAllowed(tags)) {
+      toast.error("最多填写 5 个标签，每个标签不能超过 32 字节");
+      return;
+    }
     const normalizedModelName = modelName.trim().toLocaleLowerCase();
     const conflictingModel = models.find(
       (model) =>
@@ -1819,14 +1800,12 @@ function AddModelDialog({
                 </div>
                 <div className="space-y-2">
                   <Label className="text-sm">模型名称</Label>
-                  <Input
+                  <LimitedInput
                     value={modelName}
-                    onChange={(event) =>
-                      setModelName(limitUtf8Bytes(event.target.value, 64))
-                    }
+                    onValueChange={setModelName}
                     disabled={!draftId || inspecting}
                     placeholder="输入设备模型名称"
-                    maxLength={64}
+                    maxBytes={64}
                     className={`h-9 ${editableFieldClass}`}
                   />
                 </div>
@@ -1872,14 +1851,12 @@ function AddModelDialog({
                 </div>
                 <div className="space-y-2">
                   <Label className="text-sm">模型描述</Label>
-                  <Textarea
+                  <LimitedTextarea
                     value={description}
-                    onChange={(event) =>
-                      setDescription(limitUtf8Bytes(event.target.value, 1024))
-                    }
+                    onValueChange={setDescription}
                     disabled={!draftId || inspecting}
                     placeholder="输入设备模型描述"
-                    maxLength={1024}
+                    maxBytes={1024}
                     className={`min-h-20 max-h-48 resize-y whitespace-pre-wrap break-all text-sm ${editableFieldClass}`}
                   />
                 </div>
@@ -1890,9 +1867,10 @@ function AddModelDialog({
                 />
                 <div className="space-y-2">
                   <Label className="text-sm">标签（逗号分隔）</Label>
-                  <Input
+                  <LimitedInput
                     value={tags}
-                    onChange={(event) => setTags(limitTagInput(event.target.value))}
+                    onValueChange={setTags}
+                    acceptValue={isTagInputAllowed}
                     disabled={!draftId || inspecting}
                     placeholder="可输入多个标签，使用逗号分隔"
                     maxLength={164}
@@ -2684,6 +2662,10 @@ function EditModelDialog({
       toast.error("模型描述不能超过 1024 字节");
       return;
     }
+    if (!isTagInputAllowed(tags)) {
+      toast.error("最多填写 5 个标签，每个标签不能超过 32 字节");
+      return;
+    }
     setSaving(true);
     try {
       let updated = replacementDraftId
@@ -2711,7 +2693,7 @@ function EditModelDialog({
         updated = await removeDeviceModelIcon(model.id);
       }
       onSaved(updated);
-      toast.success(`模型「${updated.modelName}」已${replacementDraftId ? "替换并保存" : "保存"}`);
+      toast.success(`模型「${updated.modelName}」已${replacementDraftId ? "替换，设备服务已重启" : "保存"}`);
       setReplacementDraftId("");
       onClose();
     } catch (error) {
@@ -2771,7 +2753,7 @@ function EditModelDialog({
               </div>
               {replacementDraftId && (
                 <p className="text-xs text-primary">
-                  已读取新文件信息，点击“保存”后才会覆盖设备中的旧模型文件。
+                  保存后将替换模型并自动重启设备服务。所有设备将短暂中断读写并重新初始化，输出状态可能重置。
                 </p>
               )}
             </div>
@@ -2884,13 +2866,11 @@ function EditModelDialog({
             </div>
             <div className="space-y-2">
               <Label className="text-sm">模型名称</Label>
-              <Input
+              <LimitedInput
                 value={modelName}
-                onChange={(event) =>
-                  setModelName(limitUtf8Bytes(event.target.value, 64))
-                }
+                onValueChange={setModelName}
                 placeholder="输入设备模型名称"
-                maxLength={64}
+                maxBytes={64}
                 className={`h-9 ${editableFieldClass}`}
               />
             </div>
@@ -2936,12 +2916,10 @@ function EditModelDialog({
             </div>
             <div className="space-y-2">
               <Label className="text-sm">描述信息</Label>
-              <Textarea
+              <LimitedTextarea
                 value={description}
-                onChange={(event) =>
-                  setDescription(limitUtf8Bytes(event.target.value, 1024))
-                }
-                maxLength={1024}
+                onValueChange={setDescription}
+                maxBytes={1024}
                 className={`min-h-24 max-h-48 resize-y whitespace-pre-wrap break-all text-sm ${editableFieldClass}`}
               />
             </div>
@@ -2951,9 +2929,10 @@ function EditModelDialog({
             />
             <div className="space-y-2">
               <Label className="text-sm">标签（逗号分隔）</Label>
-              <Input
+              <LimitedInput
                 value={tags}
-                onChange={(event) => setTags(limitTagInput(event.target.value))}
+                onValueChange={setTags}
+                acceptValue={isTagInputAllowed}
                 placeholder="可输入多个标签，使用逗号分隔"
                 maxLength={164}
                 className={`h-9 ${editableFieldClass}`}
@@ -3057,11 +3036,17 @@ const serialOptions = [
   "38400",
   "57600",
   "115200",
+  "230400",
 ];
+const DEVICE_LOCATION_MAX_BYTES = 31;
+const DEVICE_REMARK_MAX_BYTES = 128;
 
 type InterfaceConfigField = {
   label: string;
-  kind: "number" | "text" | "select";
+  kind: "number" | "text" | "select" | "readonly";
+  displayValue?: string;
+  displayHint?: string;
+  configIndex?: number;
   min?: number;
   max?: number;
   options?: string[];
@@ -3127,9 +3112,10 @@ const interfaceConfigDefinitions: Record<string, InterfaceConfigField[]> = {
     { label: "设备地址(可选)", kind: "number", min: 0, max: 255, optional: true },
   ],
   CAN: [
-    { label: "槽位号", kind: "number" },
-    { label: "CAN 通道号", kind: "number" },
-    { label: "波特率", kind: "select", options: serialOptions },
+    { label: "通道号", kind: "text" },
+    { label: "帧类型", kind: "text" },
+    { label: "CAN 类型", kind: "text" },
+    { label: "波特率", kind: "number" },
   ],
   ETH: [{ label: "网络地址", kind: "text" }],
 };
@@ -3137,7 +3123,9 @@ const interfaceConfigDefinitions: Record<string, InterfaceConfigField[]> = {
 type DeviceModuleSlot = Pick<
   Ct16ModuleInfoDto,
   "groupIndex" | "moduleType" | "channelCount" | "displayName"
->;
+> & {
+  channels?: { value: string; label: string }[];
+};
 
 const interfaceModuleTypes: Record<string, number[]> = {
   DI: [1, 3, 14, 17, 18],
@@ -3156,16 +3144,32 @@ const mainSerialSlots: Record<string, DeviceModuleSlot[]> = {
     { groupIndex: 0, moduleType: 0, channelCount: 2, displayName: "主板 RS485" },
   ],
   RS232: [
-    { groupIndex: 0, moduleType: 0, channelCount: 3, displayName: "主板 RS232" },
+    {
+      groupIndex: 0,
+      moduleType: 0,
+      channelCount: 1,
+      displayName: "主板 RS232",
+      // 主板串口使用面板通道号。
+      channels: [{ value: "9", label: "通道9(A9_B9)" }],
+    },
   ],
 };
 
+const mainCanSlot: DeviceModuleSlot = {
+  groupIndex: 0,
+  moduleType: 0,
+  channelCount: 1,
+  displayName: "主板 CAN",
+  // 客户 CAN 使用面板通道号。
+  channels: [{ value: "8", label: "通道8(A8_B8)" }],
+};
+
 function isSlotField(field: InterfaceConfigField): boolean {
-  return field.label === "槽位号";
+  return field.kind !== "readonly" && field.label === "槽位号";
 }
 
 function isChannelField(field: InterfaceConfigField): boolean {
-  return field.label.includes("通道号");
+  return field.kind !== "readonly" && field.label.includes("通道号");
 }
 
 function compatibleModuleSlots(
@@ -3181,16 +3185,31 @@ function compatibleModuleSlots(
 }
 
 function availableInterfaceChannels(
-  item: Ct16DeviceModelInterfaceDto,
   selectedSlot: DeviceModuleSlot,
 ): string[] {
-  if (item.type.trim().toUpperCase() === "RS232" && selectedSlot.groupIndex === 0) {
-    return ["3"];
+  if (selectedSlot.channels) {
+    return selectedSlot.channels.map((channel) => channel.value);
   }
   return Array.from(
     { length: selectedSlot.channelCount },
     (_, channelIndex) => String(channelIndex + 1),
   );
+}
+
+function formatInterfaceChannel(item: Ct16DeviceModelInterfaceDto, channel: string, slot: DeviceModuleSlot): string {
+  const definedChannel = slot.channels?.find((entry) => entry.value === channel);
+  if (definedChannel) {
+    return definedChannel.label;
+  }
+  const type = item.type.trim().toUpperCase();
+  const number = Number(channel);
+  if (type === "RS485" || type === "RS232") {
+    return `通道${channel}(A${channel}_B${channel})`;
+  }
+  if (Number.isInteger(number) && number >= 1 && number <= 16) {
+    return number <= 8 ? `通道${channel}(A${number})` : `通道${channel}(B${number - 8})`;
+  }
+  return `通道${channel}`;
 }
 
 function configChannelKey(slot: string, channel: string): string {
@@ -3215,8 +3234,8 @@ async function loadOccupiedModuleChannels(
   instances: Ct16DeviceInstanceDto[],
   models: Ct16DeviceModelDto[],
   currentSN?: string,
-): Promise<Set<string>> {
-  const occupied = new Set<string>();
+): Promise<Map<string, string>> {
+  const occupied = new Map<string, string>();
   const otherInstances = instances.filter((item) => item.sn !== currentSN);
   await Promise.all(
     otherInstances.map(async (instance) => {
@@ -3236,7 +3255,7 @@ async function loadOccupiedModuleChannels(
           if (!indexes) continue;
           const slot = String(values[indexes.slotIndex] ?? "").trim();
           const channel = String(values[indexes.channelIndex] ?? "").trim();
-          if (slot && channel) occupied.add(configChannelKey(slot, channel));
+          if (slot && channel) occupied.set(configChannelKey(slot, channel), instance.name);
         }
       } catch {
         // 无法读取旧模型接口时保留提交前的占用校验，避免阻断表单打开。
@@ -3267,12 +3286,45 @@ function applyDefaultModuleSlots(
   return changed ? next : configs;
 }
 
+function generateDeviceName(modelName: string, instances: Ct16DeviceInstanceDto[]): string {
+  const existingNames = new Set(instances.map((instance) => instance.name.trim()));
+  const baseName = Array.from(modelName.trim()).slice(0, 64);
+  let candidate = baseName.join("");
+  for (let suffix = 1; existingNames.has(candidate); suffix++) {
+    const suffixText = String(suffix);
+    candidate = baseName.slice(0, 64 - suffixText.length).join("") + suffixText;
+  }
+  return candidate;
+}
+
 function generateDeviceSN(instances: Ct16DeviceInstanceDto[]) {
   const highest = instances.reduce((maximum, instance) => {
     const matched = /^DEVICE_(\d+)$/i.exec(instance.sn);
     return matched ? Math.max(maximum, Number(matched[1])) : maximum;
   }, 0);
   return `DEVICE_${String(highest + 1).padStart(4, "0")}`;
+}
+
+const DEVICE_STATUS_READ_CONCURRENCY = 3;
+
+async function readDeviceStatuses(
+  instances: Ct16DeviceInstanceDto[],
+  onStatus: (instance: Ct16DeviceInstanceDto, status: "normal" | "alarm") => void,
+): Promise<void> {
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < instances.length) {
+      const instance = instances[nextIndex++];
+      try {
+        const result = await readDeviceInstance(instance.sn);
+        onStatus(instance, result.success ? "normal" : "alarm");
+      } catch {
+        onStatus(instance, "alarm");
+      }
+    }
+  };
+  const workerCount = Math.min(DEVICE_STATUS_READ_CONCURRENCY, instances.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
 }
 
 function interfaceConfigFields(
@@ -3300,6 +3352,9 @@ function validateInterfaceConfig(
   values: string[],
   moduleSlots: DeviceModuleSlot[],
 ): string | null {
+  if (item.type.trim().toUpperCase() === "CAN") {
+    return ValidateCanConfig(values);
+  }
   const fields = interfaceConfigFields(item, values.length);
   for (const [index, field] of fields.entries()) {
     const value = (values[index] ?? "").trim();
@@ -3322,8 +3377,8 @@ function validateInterfaceConfig(
       if (!selectedModule) {
         return `请先为接口「${item.name}」选择有效的槽位号`;
       }
-      if (!availableInterfaceChannels(item, selectedModule).includes(value)) {
-        const availableChannels = availableInterfaceChannels(item, selectedModule).join("、");
+      if (!availableInterfaceChannels(selectedModule).includes(value)) {
+        const availableChannels = availableInterfaceChannels(selectedModule).join("、");
         return `接口「${item.name}」的通道号必须为槽位 ${slot} 的 ${availableChannels}`;
       }
       continue;
@@ -3376,7 +3431,7 @@ function validateInterfaceChannelConflicts(
     const key = configChannelKey(slot, channel);
     const previous = occupiedChannels.get(key);
     if (previous) {
-      return `接口「${item.name}」与「${previous}」的通道号不能重复`;
+      return `接口「${item.name}」与「${previous}」使用了相同的槽位号 ${slot}、通道号 ${channel}`;
     }
     occupiedChannels.set(key, item.name);
   }
@@ -3433,6 +3488,9 @@ async function validateOccupiedDeviceChannels(
 function parseInterfaceDefaults(item: Ct16DeviceModelInterfaceDto) {
   try {
     const values = JSON.parse(item.defaultConfigJSON || "[]");
+    if (item.type.trim().toUpperCase() === "CAN") {
+      return NormalizeCanConfig(Array.isArray(values) ? values : []);
+    }
     const defaults = Array.isArray(values)
       ? values.map((value) => (String(value) === "-1" ? "" : String(value)))
       : [];
@@ -3462,12 +3520,13 @@ function AddDeviceDialog({
   preferredModelID?: string;
   onClose: () => void;
   onCreated: (instance: Ct16DeviceInstanceDto, modelID: string) => void;
-  onUpdated: (instance: Ct16DeviceInstanceDto, previousSN: string) => void;
+  onUpdated: (instance: Ct16DeviceInstanceDto) => void;
 }) {
   const [name, setName] = useState("");
   const [sn, setSN] = useState("");
   const [location, setLocation] = useState("");
   const [remark, setRemark] = useState("");
+  const [reportIntervalSec, setReportIntervalSec] = useState("30");
   const [selectedModelID, setSelectedModelID] = useState("");
   const [interfaces, setInterfaces] = useState<Ct16DeviceModelInterfaceDto[]>(
     [],
@@ -3476,8 +3535,8 @@ function AddDeviceDialog({
   const [loadingInterfaces, setLoadingInterfaces] = useState(false);
   const [moduleSlots, setModuleSlots] = useState<DeviceModuleSlot[]>([]);
   const [loadingModuleSlots, setLoadingModuleSlots] = useState(false);
-  const [occupiedModuleChannels, setOccupiedModuleChannels] = useState<Set<string>>(
-    () => new Set(),
+  const [occupiedModuleChannels, setOccupiedModuleChannels] = useState<Map<string, string>>(
+    () => new Map(),
   );
   const [saving, setSaving] = useState(false);
   const sortedModels = useMemo(
@@ -3505,27 +3564,13 @@ function AddDeviceDialog({
   );
   const selectedModel =
     models.find((model) => model.id === selectedModelID) ?? null;
-  const remarkMaxBytes = useMemo(() => {
-    const infoWithoutRemark = previewDeviceInfoWithoutRemark(
-      interfaces,
-      configs,
-    );
-    return Math.max(
-      0,
-      Math.min(128, 1023 - utf8ByteLength(infoWithoutRemark)),
-    );
-  }, [name, location, interfaces, configs]);
-
-  useEffect(() => {
-    setRemark((current) => limitUtf8Bytes(current, remarkMaxBytes));
-  }, [remarkMaxBytes]);
-
   useEffect(() => {
     if (!open) return;
     setName(instance?.name ?? "");
     setSN(instance?.sn ?? generateDeviceSN(instances));
-    setLocation(instance?.devPoint ?? "");
+    setLocation(instance?.location ?? "");
     setRemark(instance?.remark ?? "");
+    setReportIntervalSec(String(instance?.reportIntervalSec ?? 30));
     const defaultModel = instance
       ? models.find(
           (model) =>
@@ -3539,7 +3584,7 @@ function AddDeviceDialog({
     setConfigs({});
     if (defaultModel)
       void selectModel(defaultModel.id, instance?.interfaceConfigs);
-  }, [open, models, instance]);
+  }, [open, models, instance, preferredModelID]);
 
   useEffect(() => {
     if (!open) return;
@@ -3570,7 +3615,7 @@ function AddDeviceDialog({
       .catch((error) => {
         if (!cancelled) {
           setModuleSlots([]);
-          setOccupiedModuleChannels(new Set());
+          setOccupiedModuleChannels(new Map());
           toast.error(error instanceof Error ? error.message : "读取子板拓扑失败");
         }
       })
@@ -3592,6 +3637,10 @@ function AddDeviceDialog({
     savedConfigs?: Record<string, unknown[]>,
   ) => {
     setSelectedModelID(modelID);
+    if (!instance) {
+      const model = models.find((item) => item.id === modelID);
+      setName(model ? generateDeviceName(model.modelName, instances) : "");
+    }
     setInterfaces([]);
     setConfigs({});
     if (!modelID) return;
@@ -3658,7 +3707,7 @@ function AddDeviceDialog({
           (slot) => String(slot.groupIndex) === value,
         );
         if (indexes && selectedSlot) {
-          if (!availableInterfaceChannels(item, selectedSlot).includes(values[indexes.channelIndex])) {
+          if (!availableInterfaceChannels(selectedSlot).includes(values[indexes.channelIndex])) {
             values[indexes.channelIndex] = "";
           }
         }
@@ -3697,11 +3746,15 @@ function AddDeviceDialog({
     if (Array.from(name.trim()).length > 64) {
       return toast.error("设备名称不能超过 64 个字符");
     }
-    if (utf8ByteLength(location.trim()) > 64) {
-      return toast.error("安装位置不能超过 64 字节（中文约 21 个字）");
+    if (utf8ByteLength(location.trim()) > DEVICE_LOCATION_MAX_BYTES) {
+      return toast.error("安装位置不能超过 31 字节（中文约 10 个字）");
     }
-    if (utf8ByteLength(remark.trim()) > 128) {
+    if (utf8ByteLength(remark.trim()) > DEVICE_REMARK_MAX_BYTES) {
       return toast.error("备注不能超过 128 字节（中文约 42 个字）");
+    }
+    const reportInterval = Number(reportIntervalSec.trim());
+    if (!Number.isInteger(reportInterval) || reportInterval < 1 || reportInterval > 86400) {
+      return toast.error("上报周期必须是 1 至 86400 秒的整数");
     }
     if (!selectedModel) return toast.error("请选择设备模型");
     const normalizedSN = sn.trim();
@@ -3718,11 +3771,9 @@ function AddDeviceDialog({
       );
       if (validationError) return toast.error(validationError);
     }
-    const duplicateChannelError = validateInterfaceChannelConflicts(
-      interfaces,
-      configs,
-    );
-    if (duplicateChannelError) return toast.error(duplicateChannelError);
+    const channelConflicts: string[] = [];
+    const duplicateChannelError = validateInterfaceChannelConflicts(interfaces, configs);
+    if (duplicateChannelError) channelConflicts.push(duplicateChannelError);
     const occupiedChannelError = await validateOccupiedDeviceChannels(
       interfaces,
       configs,
@@ -3730,7 +3781,9 @@ function AddDeviceDialog({
       models,
       instance?.sn,
     );
-    if (occupiedChannelError) return toast.error(occupiedChannelError);
+    if (occupiedChannelError) {
+      channelConflicts.push(`设备「${name.trim()}」与${occupiedChannelError}`);
+    }
     setSaving(true);
     try {
       const request = {
@@ -3739,8 +3792,9 @@ function AddDeviceDialog({
         type: selectedModel.deviceType,
         vendor: selectedModel.deviceVendor,
         model: selectedModel.deviceModel,
-        devPoint: location.trim(),
+        location: location.trim(),
         remark: remark.trim(),
+        reportIntervalSec: reportInterval,
         interfaceConfigs: Object.fromEntries(
           Object.entries(configs).map(([id, values]) => [id, values]),
         ),
@@ -3752,15 +3806,19 @@ function AddDeviceDialog({
         ? await updateDeviceInstance(instance.sn, request)
         : await createDeviceInstance(request);
       if (instance) {
-        onUpdated(saved, instance?.sn || saved.sn);
-        toast.success("设备已更新");
+        onUpdated(saved);
       } else {
         onCreated(saved, selectedModel.id);
-        toast.success("设备已添加");
+      }
+      if (channelConflicts.length) {
+        toast.warning(`${instance ? "设备已更新" : "设备已添加"}，但存在通道冲突：${channelConflicts.join("；")}`);
+      } else {
+        toast.success(instance ? "设备已更新" : "设备已添加");
       }
       onClose();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "添加设备失败");
+      const message = error instanceof Error ? error.message : instance ? "更新设备失败" : "添加设备失败";
+      toast.error(channelConflicts.length ? `${message}；通道冲突：${channelConflicts.join("；")}` : message);
     } finally {
       setSaving(false);
     }
@@ -3826,31 +3884,66 @@ function AddDeviceDialog({
                   <Label>
                     SN号 <span className="text-destructive">*</span>
                   </Label>
-                  <Input
+                  <LimitedInput
                     value={sn}
-                    onChange={(event) =>
-                      setSN(event.target.value.replace(/[^A-Za-z0-9_]/g, "").slice(0, 32))
-                    }
+                    onValueChange={setSN}
+                    acceptValue={(value) => /^[A-Za-z0-9_]*$/.test(value)}
                     placeholder="请输入设备 SN 号"
                     maxLength={32}
                     className={`h-9 font-mono ${editableFieldClass}`}
+                    disabled={Boolean(instance)}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label>安装位置</Label>
-                  <Input
+                  <LimitedInput
                     value={location}
-                    onChange={(event) =>
-                      setLocation(limitUtf8Bytes(event.target.value, 64))
-                    }
+                    onValueChange={setLocation}
                     placeholder="例如：隧道入口配电柜"
-                    maxLength={64}
+                    maxBytes={DEVICE_LOCATION_MAX_BYTES}
+                    className={`h-9 ${editableFieldClass}`}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>上报周期（秒）</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={86400}
+                    step={1}
+                    value={reportIntervalSec}
+                    onKeyDown={(event) => {
+                      if (!event.ctrlKey && !event.metaKey && ["e", "E", "+", "-", ".", ","].includes(event.key)) {
+                        event.preventDefault();
+                      }
+                    }}
+                    onPaste={(event) => {
+                      if (!/^\d+$/.test(event.clipboardData.getData("text"))) {
+                        event.preventDefault();
+                      }
+                    }}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (value === "") {
+                        setReportIntervalSec("");
+                        return;
+                      }
+                      const nextValue = /^\d+$/.test(value)
+                        ? String(Math.min(86400, Math.max(1, Number(value))))
+                        : reportIntervalSec;
+                      event.target.value = nextValue;
+                      setReportIntervalSec(nextValue);
+                    }}
+                    onBlur={() => {
+                      if (reportIntervalSec === "") setReportIntervalSec("30");
+                    }}
+                    placeholder="1-86400"
                     className={`h-9 ${editableFieldClass}`}
                   />
                 </div>
               </div>
               {selectedModel && (
-                <div className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-4">
+                <div className="-mx-6 space-y-3 border-y border-border/60 bg-muted/20 px-6 py-4">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <div className="text-sm font-semibold">
@@ -3871,10 +3964,33 @@ function AddDeviceDialog({
                     <div className="space-y-3">
                       {interfaces.map((item) => {
                         const values = configs[item.id] ?? [];
-                        const fields = interfaceConfigFields(
+                        const isCan = item.type.trim().toUpperCase() === "CAN";
+                        const configFields = interfaceConfigFields(
                           item,
                           values.length,
                         );
+                        // 展示值按原配置索引绑定，展示槽位不参与模型参数数组。
+                        const fields: InterfaceConfigField[] = isCan
+                          ? [
+                              {
+                                label: "槽位号",
+                                kind: "readonly",
+                                displayValue: `槽位 ${mainCanSlot.groupIndex} · ${mainCanSlot.displayName}`,
+                              },
+                              ...configFields.map((field, configIndex): InterfaceConfigField => ({
+                                ...field,
+                                kind: configIndex < 3 ? "select" : "number",
+                                configIndex,
+                                options: configIndex === 0 ? mainCanSlot.channels?.map((channel) => channel.value)
+                                  : configIndex === 1 ? ["标准帧", "扩展帧"]
+                                  : configIndex === 2 ? ["经典CAN", "CAN FD"] : undefined,
+                                displayValue: configIndex === 0
+                                  ? formatInterfaceChannel(item, values[configIndex] ?? "", mainCanSlot)
+                                  : values[configIndex] ?? "",
+                                displayHint: configIndex === 0 ? "主板通道8(A8_B8)" : undefined,
+                              })),
+                            ]
+                          : configFields;
                         const channelIndexes = getInterfaceChannelIndexes(
                           item,
                           values.length,
@@ -3912,6 +4028,11 @@ function AddDeviceDialog({
                                 {item.id}
                               </span>
                             </div>
+                            {isCan && ValidateCanConfig(values) && (
+                              <p role="alert" className="text-xs text-destructive">
+                                配置错误：{ValidateCanConfig(values)}，请修改后保存。
+                              </p>
+                            )}
                             <div
                               className={`grid gap-3 sm:grid-cols-2 ${useTwoColumnLayout ? "lg:grid-cols-2" : "lg:grid-cols-3"}`}
                             >
@@ -3923,7 +4044,50 @@ function AddDeviceDialog({
                                   <Label className="text-xs">
                                     {field.label}
                                   </Label>
-                                  {isSlotField(field) ? (
+                                  {field.kind === "readonly" ? (
+                                    <Input
+                                      readOnly
+                                      className={`h-9 ${readOnlyFieldClass}`}
+                                      value={field.displayValue ?? ""}
+                                      title={field.displayHint}
+                                    />
+                                  ) : isCan ? (
+                                    field.kind === "select" ? (
+                                      <Select value={values[field.configIndex ?? 0] ?? ""}
+                                        onValueChange={(value) => updateConfigValue(item.id, field.configIndex ?? 0, value)}>
+                                        <SelectTrigger className={`h-9 ${editableFieldClass}`}><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                          {field.configIndex === 0 && values[0] && !field.options?.includes(values[0]) && (
+                                            <SelectItem value={values[0]} disabled>配置错误：通道 {values[0]}</SelectItem>
+                                          )}
+                                          {(field.options ?? []).map((value) => (
+                                            <SelectItem key={value} value={value}>
+                                              {field.configIndex === 0 ? formatInterfaceChannel(item, value, mainCanSlot) : value}
+                                            </SelectItem>
+                                          ))}
+                                        </SelectContent>
+                                      </Select>
+                                    ) : (
+                                      <Input type="number" min={1} max={1000000} step={1}
+                                        className={`h-9 ${editableFieldClass}`} value={values[field.configIndex ?? 0] ?? ""}
+                                        onKeyDown={(event) => {
+                                          if (["e", "E", "+", "-", ".", ","].includes(event.key)) event.preventDefault();
+                                        }}
+                                        onChange={(event) => {
+                                          const value = event.target.value;
+                                          if (/^\d*$/.test(value)) {
+                                            updateConfigValue(item.id, field.configIndex ?? 0, value);
+                                          }
+                                        }}
+                                        onBlur={(event) => {
+                                          const value = event.target.value;
+                                          if (value !== "") {
+                                            updateConfigValue(item.id, field.configIndex ?? 0,
+                                              String(Math.min(1000000, Math.max(1, Number(value)))));
+                                          }
+                                        }} />
+                                    )
+                                  ) : isSlotField(field) ? (
                                     <Select
                                       value={values[index] ?? ""}
                                       disabled={compatibleModuleSlots(item, moduleSlots).length === 0}
@@ -3978,22 +4142,20 @@ function AddDeviceDialog({
                                           </SelectTrigger>
                                           <SelectContent>
                                             {selectedSlot &&
-                                              availableInterfaceChannels(item, selectedSlot).map((channel) => {
-                                                const occupied = isChannelOccupied(
-                                                  item.id,
-                                                  String(selectedSlot.groupIndex),
-                                                  channel,
-                                                );
+                                              availableInterfaceChannels(selectedSlot).map((channel) => {
+                                              const occupied = isChannelOccupied(
+                                                item.id,
+                                                String(selectedSlot.groupIndex),
+                                                channel,
+                                              );
                                                 return (
                                                   <SelectItem
                                                     key={channel}
                                                     value={channel}
-                                                    disabled={
-                                                      occupied && values[index] !== channel
-                                                    }
                                                   >
-                                                    通道 {channel}
-                                                    {occupied ? "（已占用）" : ""}
+                                                    <span className={occupied ? "text-muted-foreground/55" : undefined}>
+                                                      {formatInterfaceChannel(item, channel, selectedSlot)}
+                                                    </span>
                                                   </SelectItem>
                                                 );
                                               })}
@@ -4066,17 +4228,15 @@ function AddDeviceDialog({
               )}
               <div className="space-y-2">
                 <Label>备注</Label>
-                <Textarea
+                <LimitedTextarea
                   value={remark}
-                  onChange={(event) =>
-                    setRemark(limitUtf8Bytes(event.target.value, remarkMaxBytes))
-                  }
+                  onValueChange={setRemark}
                   placeholder="请输入设备备注"
-                  maxLength={remarkMaxBytes}
+                  maxBytes={DEVICE_REMARK_MAX_BYTES}
                   className={`min-h-20 max-h-40 w-full min-w-0 max-w-full resize-y overflow-x-hidden overflow-y-auto whitespace-pre-wrap break-all ${editableFieldClass}`}
                 />
                 <div className="text-xs text-muted-foreground">
-                  最多可输入 {remarkMaxBytes} 字节
+                  最多可输入 {DEVICE_REMARK_MAX_BYTES} 字节
                 </div>
               </div>
             </div>
@@ -4101,23 +4261,25 @@ function AddDeviceDialog({
   );
 }
 
-function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
+function DeviceInstancesTab({ models, createModelID }: { models: Ct16DeviceModelDto[]; createModelID?: string }) {
   const [searchInput, setSearchInput] = useState("");
   const [modelFilter, setModelFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [addOpen, setAddOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(Boolean(createModelID));
   const [batchImportOpen, setBatchImportOpen] = useState(false);
   const [batchImportModels, setBatchImportModels] = useState<IDeviceBatchImportModel[]>([]);
   const [localControllerSN, setLocalControllerSN] = useState("");
   const [instances, setInstances] = useState<Ct16DeviceInstanceDto[]>([]);
+  const [visibleInstanceCount, setVisibleInstanceCount] = useState(0);
+  const [instancesLoading, setInstancesLoading] = useState(true);
   const [instanceStatuses, setInstanceStatuses] = useState<
-    Record<string, "normal" | "alarm">
+    Record<string, "loading" | "normal" | "alarm">
   >({});
   const [availableModels, setAvailableModels] = useState<Ct16DeviceModelDto[]>(
     [],
   );
   const [lastAddedModelID, setLastAddedModelID] = useState(
-    readLastAddedDeviceModelID,
+    () => createModelID || readLastAddedDeviceModelID(),
   );
   const [detailInstance, setDetailInstance] =
     useState<Ct16DeviceInstanceDto | null>(null);
@@ -4135,42 +4297,61 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
   >({});
 
   useEffect(() => {
+    const iconUrls = new Set(
+      models.map((model) => model.iconUrl).filter((url): url is string => Boolean(url)),
+    );
+    iconUrls.forEach((url) => {
+      const image = new Image();
+      image.src = url;
+    });
+  }, [models]);
+
+  useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
         const currentInstances = await getDeviceInstances();
         if (cancelled) return;
+        setVisibleInstanceCount(currentInstances.length > 0 ? 1 : 0);
         setInstances(currentInstances);
-        const statuses: Array<readonly [string, "normal" | "alarm"]> = [];
-        for (const instance of currentInstances) {
-          try {
-            const result = await readDeviceInstance(instance.sn);
-            statuses.push([
-              instance.sn,
-              result.success ? "normal" : "alarm",
-            ]);
-          } catch {
-            statuses.push([instance.sn, "alarm"]);
-          }
-        }
-        const overview = await getSystemOverview().catch(() => null);
-        if (overview && !cancelled) {
-          setLocalControllerSN(overview.device.serialNumber.trim());
-        }
-        if (!cancelled) setInstanceStatuses(Object.fromEntries(statuses));
+        setInstanceStatuses(
+          Object.fromEntries(currentInstances.map((instance) => [instance.sn, "loading"])),
+        );
+        void readDeviceStatuses(currentInstances, (instance, status) => {
+          if (cancelled) return;
+          setInstanceStatuses((current) => ({
+            ...current,
+            [instance.sn]: status,
+          }));
+        });
+        void getSystemOverview().then((overview) => {
+          if (overview && !cancelled) setLocalControllerSN(overview.device.serialNumber.trim());
+        }).catch(() => undefined);
       } catch (error) {
         if (!cancelled) {
           toast.error(
             error instanceof Error ? error.message : "读取设备实例失败",
           );
         }
+      } finally {
+        if (!cancelled) setInstancesLoading(false);
       }
     })();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (visibleInstanceCount >= instances.length) return;
+    const timer = window.setTimeout(() => {
+      setVisibleInstanceCount((current) => Math.min(current + 1, instances.length));
+    }, 35);
+    return () => window.clearTimeout(timer);
+  }, [instances.length, visibleInstanceCount]);
+
   const updateInstanceStatus = async (instance: Ct16DeviceInstanceDto) => {
+    setInstanceStatuses((current) => ({ ...current, [instance.sn]: "loading" }));
     try {
       const result = await readDeviceInstance(instance.sn);
       setInstanceStatuses((current) => ({
@@ -4185,31 +4366,16 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
     }
   };
   useEffect(() => {
-    let cancelled = false;
-    void Promise.all(
-      models.map(async (model) => [
-        model.id,
-        await getDeviceModelInterfaces(model.id),
-      ]) as Promise<[string, Ct16DeviceModelInterfaceDto[]]>[],
-    )
-      .then((items) => {
-        if (!cancelled) {
-          setInterfaceDetails(
-            Object.fromEntries(
-              items.map(([modelID, interfaces]) => [
-                modelID,
-                Object.fromEntries(interfaces.map((item) => [item.id, item])),
-              ]),
-            ),
-          );
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
+    setInterfaceDetails(
+      Object.fromEntries(
+        models.map((model) => [
+          model.id,
+          Object.fromEntries((model.interfaces ?? []).map((item) => [item.id, item])),
+        ]),
+      ),
+    );
   }, [models]);
-  const filteredInstances = instances.filter((instance) => {
+  const filteredInstances = instances.slice(0, visibleInstanceCount).filter((instance) => {
     const keyword = searchInput.trim().toLowerCase();
     return (
       (!keyword ||
@@ -4219,12 +4385,12 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
           instance.type,
           instance.vendor,
           instance.model,
-          instance.devPoint,
+          instance.location,
           communicationText(instance),
         ].some((value) => value.toLowerCase().includes(keyword))) &&
       (modelFilter === "all" || instance.type === modelFilter) &&
-      (statusFilter === "all" ||
-        (instanceStatuses[instance.sn] ?? "normal") === statusFilter)
+        (statusFilter === "all" ||
+        (instanceStatuses[instance.sn] ?? "loading") === statusFilter)
     );
   });
   const openAddDevice = async () => {
@@ -4270,11 +4436,65 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
     serialNumber: instance.sn,
   }));
   const handleBatchImportComplete = async (_results: IDeviceBatchImportResult[]) => {
+    setInstancesLoading(true);
     try {
-      setInstances(await getDeviceInstances());
+      const nextInstances = await getDeviceInstances();
+      setInstances(nextInstances);
+      setInstanceStatuses(
+        Object.fromEntries(nextInstances.map((instance) => [instance.sn, "loading"])),
+      );
+      void readDeviceStatuses(nextInstances, (instance, status) => {
+        setInstanceStatuses((current) => ({
+          ...current,
+          [instance.sn]: status,
+        }));
+      });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "刷新设备实例失败");
+    } finally {
+      setInstancesLoading(false);
     }
+  };
+  const exportDevices = () => {
+    if (instances.length === 0) {
+      toast.warning("当前没有可导出的设备实例");
+      return;
+    }
+    if (!localControllerSN) {
+      toast.warning("正在读取控制器信息，请稍后再试");
+      return;
+    }
+    try {
+      DownloadDeviceExport(localControllerSN, instances.map((instance) => ({
+        sn: instance.sn,
+        type: instance.type,
+        vendor: instance.vendor,
+        model: instance.model,
+        location: instance.location,
+        info: instance.info,
+      })));
+      toast.success(`已导出 ${instances.length} 台设备实例`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "导出设备实例失败");
+    }
+  };
+  const openRealtimeLogs = () => {
+    const logWindow = window.open("", "_blank");
+    if (!logWindow) {
+      toast.error("日志页面打开失败，请允许浏览器打开新窗口");
+      return;
+    }
+    const token = getSessionToken();
+    if (token) {
+      try {
+        logWindow.sessionStorage.setItem("ct16:session", token);
+      } catch {
+        logWindow.close();
+        toast.error("日志页面登录状态传递失败，请重试");
+        return;
+      }
+    }
+    logWindow.location.href = "/logs?tab=system&keyword=DSDK&autoStart=1";
   };
   const statistics = [
     {
@@ -4286,7 +4506,7 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
     {
       label: "正常设备",
       count: instances.filter(
-        (instance) => (instanceStatuses[instance.sn] ?? "normal") === "normal",
+        (instance) => (instanceStatuses[instance.sn] ?? "loading") === "normal",
       ).length,
       icon: CheckCircle2,
       iconClassName: "bg-success/10 text-success",
@@ -4294,7 +4514,7 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
     {
       label: "异常设备",
       count: instances.filter(
-        (instance) => (instanceStatuses[instance.sn] ?? "normal") === "alarm",
+        (instance) => (instanceStatuses[instance.sn] ?? "loading") === "alarm",
       ).length,
       icon: ShieldAlert,
       iconClassName: "bg-warning/10 text-warning",
@@ -4520,16 +4740,19 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
                 size="sm"
                 variant="outline"
                 className="flex-1 lg:flex-none"
-                onClick={() => {
-                  window.open(
-                    "/logs?tab=system&keyword=DSDK&autoStart=1",
-                    "_blank",
-                    "noopener,noreferrer",
-                  );
-                }}
+                onClick={openRealtimeLogs}
               >
                 <Terminal className="mr-1 size-3.5" />
                 设备实时日志
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="flex-1 lg:flex-none"
+                onClick={exportDevices}
+              >
+                <Download className="mr-1 size-3.5" />
+                批量导出
               </Button>
               <Button
                 size="sm"
@@ -4568,7 +4791,13 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredInstances.length ? (
+                {instancesLoading ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="h-40 text-center text-sm text-muted-foreground">
+                      <Loader2 className="mr-2 inline size-4 animate-spin" />正在加载设备实例…
+                    </TableCell>
+                  </TableRow>
+                ) : filteredInstances.length ? (
                   filteredInstances.map((instance) => (
                     <TableRow key={instance.sn}>
                       <TableCell>
@@ -4586,7 +4815,7 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
                           <div className="min-w-0 flex-1">
                             <OverflowText value={instance.name} className="block truncate font-medium" />
                             <OverflowText
-                              value={instance.devPoint || "未设置位置"}
+                              value={instance.location || "未设置位置"}
                               className="block truncate text-xs text-muted-foreground"
                             />
                           </div>
@@ -4612,7 +4841,15 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
                         />
                       </TableCell>
                       <TableCell>
-                        {(instanceStatuses[instance.sn] ?? "normal") === "alarm" ? (
+                        {instance.configurationError ? (
+                          <Badge className="bg-destructive/10 text-destructive" title={instance.configurationError}>
+                            配置错误
+                          </Badge>
+                        ) : (instanceStatuses[instance.sn] ?? "loading") === "loading" ? (
+                          <Badge className="bg-muted text-muted-foreground">
+                            <Loader2 className="mr-1 size-3 animate-spin" />加载中
+                          </Badge>
+                        ) : (instanceStatuses[instance.sn] ?? "loading") === "alarm" ? (
                           <Badge className="bg-warning/10 text-warning">
                             异常
                           </Badge>
@@ -4669,8 +4906,8 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
         </CardContent>
       </Card>
       <AddDeviceDialog
-        open={addOpen}
-        models={availableModels}
+        open={addOpen && (availableModels.length > 0 || models.length > 0)}
+        models={availableModels.length > 0 ? availableModels : models}
         instances={instances}
         preferredModelID={lastAddedModelID}
         onClose={() => setAddOpen(false)}
@@ -4678,11 +4915,12 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
           setLastAddedModelID(modelID);
           saveLastAddedDeviceModelID(modelID);
           setInstances((current) => [...current, instance]);
+          setInstanceStatuses((current) => ({ ...current, [instance.sn]: "loading" }));
           void updateInstanceStatus(instance);
         }}
-        onUpdated={(instance, previousSN) =>
+        onUpdated={(instance) =>
           setInstances((current) =>
-            current.map((item) => (item.sn === previousSN ? instance : item)),
+            current.map((item) => (item.sn === instance.sn ? instance : item)),
           )
         }
       />
@@ -4701,9 +4939,9 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
         instance={editInstance}
         onClose={() => setEditInstance(null)}
         onCreated={() => undefined}
-        onUpdated={(instance, previousSN) => {
+        onUpdated={(instance) => {
           setInstances((current) =>
-            current.map((item) => (item.sn === previousSN ? instance : item)),
+            current.map((item) => (item.sn === instance.sn ? instance : item)),
           );
           setEditInstance(null);
         }}
@@ -4731,7 +4969,15 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
                     <DialogTitle className="min-w-0 max-w-full break-all whitespace-normal">
                       {detailInstance.name}
                     </DialogTitle>
-                    <Badge className="bg-success/10 text-success">正常</Badge>
+                    {(instanceStatuses[detailInstance.sn] ?? "loading") === "loading" ? (
+                      <Badge className="bg-muted text-muted-foreground">
+                        <Loader2 className="mr-1 size-3 animate-spin" />加载中
+                      </Badge>
+                    ) : (instanceStatuses[detailInstance.sn] ?? "alarm") === "alarm" ? (
+                      <Badge className="bg-warning/10 text-warning">异常</Badge>
+                    ) : (
+                      <Badge className="bg-success/10 text-success">正常</Badge>
+                    )}
                   </div>
                   <DialogDescription className="break-all whitespace-normal">
                     {model?.modelName || detailInstance.type} · {detailInstance.sn}
@@ -4739,7 +4985,7 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
                 </DialogHeader>
                 <ScrollArea type="always" className={dialogScrollAreaClass}>
                   <div className="space-y-4 px-6 py-4 pr-8">
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                    <div className="grid gap-3 sm:grid-cols-3">
                   <div className="rounded-xl border border-border/40 bg-muted/20 p-3">
                     <div className="text-xs text-muted-foreground">设备模型</div>
                     <div className="mt-1 break-all text-sm font-semibold">
@@ -4767,7 +5013,13 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
                   <div className="rounded-xl border border-border/40 bg-muted/20 p-3">
                     <div className="text-xs text-muted-foreground">安装位置</div>
                     <div className="mt-1 break-all text-sm font-semibold">
-                      {detailInstance.devPoint || "未设置位置"}
+                      {detailInstance.location || "未设置位置"}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-border/40 bg-muted/20 p-3">
+                    <div className="text-xs text-muted-foreground">上报周期</div>
+                    <div className="mt-1 break-all text-sm font-semibold">
+                      {detailInstance.reportIntervalSec || 30} 秒
                     </div>
                   </div>
                     </div>
@@ -4842,21 +5094,26 @@ function DeviceInstancesTab({ models }: { models: Ct16DeviceModelDto[] }) {
 }
 
 export default function DeviceModelPage() {
+  const [entry] = useState(() => new URLSearchParams(window.location.search));
   const [models, setModels] = useState<Ct16DeviceModelDto[]>([]);
-  const [activeTab, setActiveTab] = useState("instances");
+  const [activeTab, setActiveTab] = useState(() => entry.get('tab') === 'models' ? 'models' : 'instances');
   const [warnings, setWarnings] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [searchInput, setSearchInput] = useState("");
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchInput, setSearchInput] = useState(() => entry.get('q') ?? '');
+  const [searchTerm, setSearchTerm] = useState(() => entry.get('q') ?? '');
   const [modelNameFilter, setModelNameFilter] = useState("all");
   const [addOpen, setAddOpen] = useState(false);
   const [localImportOpen, setLocalImportOpen] = useState(false);
   const [localExportOpen, setLocalExportOpen] = useState(false);
+  const [modelMarketOpen, setModelMarketOpen] = useState(false);
   const [detailModel, setDetailModel] = useState<Ct16DeviceModelDto | null>(
     null,
   );
   const [editModel, setEditModel] = useState<Ct16DeviceModelDto | null>(null);
+  const [opticalTransferModel, setOpticalTransferModel] =
+    useState<Ct16DeviceModelDto | null>(null);
+  const [publishingModelId, setPublishingModelId] = useState<string | null>(null);
   const [deleteModel, setDeleteModel] = useState<Ct16DeviceModelDto | null>(
     null,
   );
@@ -4881,8 +5138,39 @@ export default function DeviceModelPage() {
     }
   };
 
+  const publishModel = async (model: Ct16DeviceModelDto) => {
+    if (model.syncStatus === "synced" || publishingModelId) return;
+    setPublishingModelId(model.id);
+    try {
+      const result = await publishDeviceModelMarketModel(model.pluginFile);
+      await reloadModelsAndSync();
+      toast.success(result.message || `模型「${model.modelName}」上架申请已提交，等待平台审核`);
+    } catch (requestError) {
+      toast.error(requestError instanceof Error ? requestError.message : "模型上架失败");
+      await loadModels();
+    } finally {
+      setPublishingModelId(null);
+    }
+  };
+
+  const syncModelMarketStatuses = async () => {
+    try {
+      const syncedModels = await syncDeviceModelMarketStatuses();
+      setModels(syncedModels);
+    } catch {
+      // 云端状态查询失败时保留本地配置中的状态，不打断模型页面加载。
+    }
+  };
+
+  const reloadModelsAndSync = async () => {
+    await loadModels();
+    await syncModelMarketStatuses();
+  };
+
   useEffect(() => {
-    void loadModels();
+    void (async () => {
+      await reloadModelsAndSync();
+    })();
   }, []);
 
   const modelNames = useMemo(
@@ -4957,7 +5245,7 @@ export default function DeviceModelPage() {
 
         <div className="min-h-0 flex-1">
           <TabsContent value="instances" className="mt-0 h-full">
-            <DeviceInstancesTab models={models} />
+            <DeviceInstancesTab models={models} createModelID={entry.get('create') ?? undefined} />
           </TabsContent>
 
           <TabsContent value="models" className="mt-0 space-y-6">
@@ -4998,10 +5286,10 @@ export default function DeviceModelPage() {
                       variant="outline"
                       size="sm"
                       className="h-9"
-                      onClick={() => toast.info("云端模型功能暂不支持")}
+                      onClick={() => setModelMarketOpen(true)}
                     >
                       <Cloud className="mr-1 size-3.5" />
-                      云端模型
+                      模型市场
                     </Button>
                     <Button
                       variant="outline"
@@ -5099,19 +5387,19 @@ export default function DeviceModelPage() {
                               {model.description || "暂无描述"}
                             </p>
                             <div className="mb-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-                              <div className="min-w-0">
-                                <span className="text-muted-foreground">
+                              <div className="flex min-w-0 items-baseline gap-1">
+                                <span className="shrink-0 text-muted-foreground">
                                   厂商：
                                 </span>
-                                <span className="truncate">
+                                <span className="block min-w-0 truncate" title={model.deviceVendor || "-"}>
                                   {model.deviceVendor || "-"}
                                 </span>
                               </div>
-                              <div className="min-w-0">
-                                <span className="text-muted-foreground">
+                              <div className="flex min-w-0 items-baseline gap-1">
+                                <span className="shrink-0 text-muted-foreground">
                                   型号：
                                 </span>
-                                <span className="truncate">
+                                <span className="block min-w-0 truncate" title={model.deviceModel || "-"}>
                                   {model.deviceModel || "-"}
                                 </span>
                               </div>
@@ -5133,11 +5421,11 @@ export default function DeviceModelPage() {
                                 ))}
                               </div>
                             )}
-                            <div className="mt-auto flex items-center gap-1.5 border-t border-border/30 pt-3">
+                            <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-border/30 pt-3">
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                className="h-7 text-xs"
+                                className="h-7 shrink-0 text-xs"
                                 onClick={() => setDetailModel(model)}
                               >
                                 <Eye className="mr-1 size-3" />
@@ -5146,7 +5434,7 @@ export default function DeviceModelPage() {
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                className="h-7 text-xs"
+                                className="h-7 shrink-0 text-xs"
                                 onClick={() => setEditModel(model)}
                               >
                                 <Pencil className="mr-1 size-3" />
@@ -5155,7 +5443,34 @@ export default function DeviceModelPage() {
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                className="ml-auto h-7 text-xs text-destructive hover:text-destructive"
+                                className="h-7 shrink-0 text-xs"
+                                onClick={() => setOpticalTransferModel(model)}
+                                title="闪码分享模型配置"
+                              >
+                                <QrCode className="mr-1 size-3" />
+                                闪码分享
+                              </Button>
+                              {model.syncStatus !== "synced" && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-7 shrink-0 text-xs"
+                                  onClick={() => void publishModel(model)}
+                                  disabled={publishingModelId !== null}
+                                  title="上架模型到模型市场"
+                                >
+                                  {publishingModelId === model.id ? (
+                                    <Loader2 className="mr-1 size-3 animate-spin" />
+                                  ) : (
+                                    <Upload className="mr-1 size-3" />
+                                  )}
+                                  模型上架
+                                </Button>
+                              )}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 shrink-0 text-xs text-destructive hover:text-destructive sm:ml-auto"
                                 onClick={() => setDeleteModel(model)}
                               >
                                 <Trash2 className="mr-1 size-3" />
@@ -5197,6 +5512,11 @@ export default function DeviceModelPage() {
                 setEditModel((item) => (item?.id === model.id ? model : item));
               }}
             />
+            <DeviceModelOpticalTransferDialog
+              model={opticalTransferModel}
+              open={Boolean(opticalTransferModel)}
+              onClose={() => setOpticalTransferModel(null)}
+            />
             <AddModelDialog
               open={addOpen}
               models={models}
@@ -5210,7 +5530,7 @@ export default function DeviceModelPage() {
                       item.pluginFile !== model.pluginFile,
                   ),
                 ]);
-                void loadModels();
+                void reloadModelsAndSync();
               }}
             />
             <LocalImportDialog
@@ -5225,13 +5545,29 @@ export default function DeviceModelPage() {
                       item.pluginFile !== model.pluginFile,
                   ),
                 ]);
-                void loadModels();
+                void reloadModelsAndSync();
               }}
             />
             <LocalExportDialog
               models={models}
               open={localExportOpen}
               onClose={() => setLocalExportOpen(false)}
+            />
+            <DeviceModelMarketDialog
+              open={modelMarketOpen}
+              onOpenChange={setModelMarketOpen}
+              onDownloaded={(downloadedModels) => {
+                setModels((items) => [
+                  ...downloadedModels,
+                  ...items.filter(
+                    (item) =>
+                      !downloadedModels.some(
+                        (downloaded) => downloaded.id === item.id || downloaded.pluginFile === item.pluginFile,
+                      ),
+                  ),
+                ]);
+                void loadModels();
+              }}
             />
             <ConfirmDeleteDialog
               open={Boolean(deleteModel)}

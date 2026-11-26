@@ -19,7 +19,7 @@ function UserBubble({ content, attachments = [] }: { content: string; attachment
               key={`${attachment.url}-${index}`}
               src={attachment.url}
               alt={attachment.filename || 'Uploaded image'}
-              className="max-h-48 max-w-full rounded-md border border-border/60 object-cover"
+              className="max-h-64 max-w-full rounded-lg border border-border/60 object-cover"
             />
           ))}
         </div>
@@ -41,7 +41,7 @@ function UserBubble({ content, attachments = [] }: { content: string; attachment
         </div>
       )}
       {hasText && (
-        <p className="max-w-[90%] whitespace-pre-wrap rounded-lg bg-primary px-3 py-2 text-xs leading-5 text-primary-foreground">
+        <p className="max-w-[90%] whitespace-pre-wrap rounded-xl bg-primary px-4 py-2.5 text-sm leading-6 text-primary-foreground">
           {content}
         </p>
       )}
@@ -73,7 +73,7 @@ function ToolCallsBlock({ toolCalls }: { toolCalls: ChatToolCall[] }) {
 
 function MarkdownBody({ content }: { content: string }) {
   return (
-    <div className="node-chat-md text-xs leading-5 text-foreground [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-background/70 [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px] [&_code]:text-foreground [&_h1]:mb-1.5 [&_h1]:text-sm [&_h1]:font-semibold [&_h2]:mb-1.5 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_li]:my-0.5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_p]:my-1.5 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_pre]:my-1.5 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-border/60 [&_pre]:bg-background/70 [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-[12px] [&_pre]:leading-4 [&_pre]:text-foreground [&_strong]:font-semibold [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-4">
+    <div className="node-chat-md text-sm leading-6 text-foreground [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-background/70 [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[13px] [&_code]:text-foreground [&_h1]:mb-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mb-1.5 [&_h3]:text-sm [&_h3]:font-semibold [&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_pre]:my-2 [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border/60 [&_pre]:bg-background/70 [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-[13px] [&_pre]:leading-5 [&_pre]:text-foreground [&_strong]:font-semibold [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5">
       <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
     </div>
   );
@@ -221,7 +221,7 @@ export const NodeEditorMessagesList = memo(function NodeEditorMessagesList({
 }: {
   messages: ChatMessage[];
   isTyping: boolean;
-  mode: 'create' | 'edit' | 'flow';
+  mode: 'create' | 'edit' | 'flow' | 'qa';
   nodeCode?: string;
   onSelectExample?: (prompt: string) => void;
 }) {
@@ -246,14 +246,16 @@ export const NodeEditorMessagesList = memo(function NodeEditorMessagesList({
             ? '描述新节点需求'
             : mode === 'edit'
               ? `编辑节点 ${nodeCode}`
-              : '描述你的流程目标'}
+              : mode === 'qa' ? '向智能体提问' : '描述你的流程目标'}
         </p>
         <p className="mt-1.5 max-w-xs text-xs leading-5 text-muted-foreground">
           {mode === 'create'
             ? '请说明名称、指令、引脚等信息，生成结果会显示在左侧设备信息中。'
             : mode === 'edit'
               ? '请描述需要调整的内容，确认后会刷新左侧节点信息。'
-              : '在对话中描述你的自动化目标，基于后端接口生成并刷新 Node-RED 流程。'}
+              : mode === 'qa'
+                ? '可以上传设备说明书，解读协议或生成设备模型。'
+                : '在对话中描述你的自动化目标，基于后端接口生成并刷新 Node-RED 流程。'}
         </p>
         {promptExamples && onSelectExample && (
           <div className="mt-16 flex w-full max-w-sm flex-col gap-2">

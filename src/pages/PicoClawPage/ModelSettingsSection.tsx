@@ -65,7 +65,9 @@ export function ModelSettingsSection({
   const [deleting, setDeleting] = useState<ModelInfo | null>(null);
   const [deletePending, setDeletePending] = useState(false);
 
-  const existingNames = useMemo(() => models.map((m) => m.model_name), [models]);
+  const lastAdded = useMemo(() => models
+    .filter((model) => !model.is_virtual)
+    .sort((a, b) => b.index - a.index)[0], [models]);
 
   const handleRefresh = async () => {
     if (refreshing || loading) return;
@@ -153,7 +155,7 @@ export function ModelSettingsSection({
               type="button"
               size="sm"
               onClick={() => setAddOpen(true)}
-              disabled={applyingDefault}
+              disabled={loading || applyingDefault}
             >
               <Plus className="size-3.5" />
               添加模型
@@ -213,7 +215,7 @@ export function ModelSettingsSection({
                                 </span>
                                 {model.is_default && (
                                   <Badge className="bg-primary/10 text-primary hover:bg-primary/10">
-                                    默认
+                                    使用中
                                   </Badge>
                                 )}
                                 {model.is_virtual && (
@@ -238,7 +240,7 @@ export function ModelSettingsSection({
                                 size="icon"
                                 className="size-8"
                                 disabled={!canSetDefault || setting || applyingDefault}
-                                title={model.is_default ? '当前默认' : '设为默认'}
+                                title={model.is_default ? '使用中' : '切换到此模型'}
                                 onClick={() => void handleSetDefault(model)}
                               >
                                 {setting ? (
@@ -283,14 +285,15 @@ export function ModelSettingsSection({
         </CardContent>
       </Card>
 
-      <AddModelSheet
+      {addOpen && <AddModelSheet
         open={addOpen}
         onClose={() => setAddOpen(false)}
         onSaved={() => void onRefresh()}
-        existingModelNames={existingNames}
+        existingModels={models}
+        lastAdded={lastAdded}
         providerOptions={providerOptions}
         onApplyDefault={onApplyDefault}
-      />
+      />}
 
       <EditModelSheet
         model={editing}

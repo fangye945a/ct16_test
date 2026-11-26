@@ -17,17 +17,16 @@
 | 文件日志 | `FileLogPage.tsx` | `/files-logs` | mock |
 | OTA 升级 | `OtaUpgradePage.tsx` | `/ota` | mock |
 | 设备模型管理 | `DeviceModelPage.tsx` | `/device-models` | mock |
-| 可视化编程 | `NodeRedPage.tsx` | `/nodered` | 同域嵌入流程编辑器 |
+| 可视化编程 | `NodeRedPage.tsx` | `/nodered` | 浏览器内流程编辑器 |
 | 智能体配置 | `PicoClawPage.tsx` | `/picoclaw` | mock |
 | 系统设置 | `SettingsPage.tsx` | `/settings` | mock |
 
 ## 可视化编程集成
 
 - **产品名称**：产品内统一展示为“可视化编程”。
-- **页面职责**：`/nodered` 提供嵌入式编辑器、底部流程助手、加载状态、连接失败提示、重试和新窗口打开入口。
-- **后端契约**：iframe 默认加载同域 `/node-red/`；开发环境由 Vite 转发到本机 `1880` 端口，生产环境由网关按相同路径代理并完成统一鉴权。
-- **兼容边界**：运行时的上游包名、管理接口、WebSocket、节点逻辑和独立运行方式保持不变；产品页面不展示上游品牌名称。
-- **流程助手**：AI 服务生成工作流、节点实例或节点模块提案。工作流和节点实例必须预览确认后应用；节点模块仅保存到后端目录，不安装、不加载、不重启。
+- **页面职责**：`/nodered` 提供模拟流程画布、流程助手和节点创建页面。
+- **数据契约**：页面沿用实机的接口结构。流程、节点、日志、模型与问答通过本地模拟接口提供。
+- **部署**：示例流程的部署与智能体响应在浏览器中完成。
 
 ## 全局视觉规范
 
@@ -46,10 +45,7 @@
 
 ## 运行前准备
 
-- 每次运行本工程前，先确保 `node-green` 子模块已拉取：`git submodule update --init`（子模块内容为空目录时必须执行）。
-- `node-green` 首次拉取后需先初始化：在 `node-green/` 目录依次执行 `npm install` 和 `npm run build`（构建编辑器静态资源，否则 `/nodered` 页面会因资源 404 而空白）。
-- 可视化编程依赖 `node-green` 提供的 node-red 服务，需先启动：在 `node-green/` 目录执行 `npm start`，确认服务监听本机 `1880` 端口后，再启动本工程（`npm run dev`）。
-- 若 `1880` 端口未就绪，`/nodered` 页面会显示连接失败提示，属预期行为，启动 node-red 后重试即可。
+- 执行 `npm ci` 和 `npm run dev` 可启动原型。浏览器中的流程演示随前端一起构建。
 
 ## 构建与约束
 

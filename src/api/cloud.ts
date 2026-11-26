@@ -58,7 +58,6 @@ export interface CloudMQTTConfig {
   topicPrefix: string
   keepaliveSec: number
   qos: 0 | 1 | 2
-  reportIntervalSec: number
   primary: CloudEndpointConfig
   backup: CloudEndpointConfig
   tls: { enabled: boolean }
@@ -75,7 +74,6 @@ export interface CloudZaiohConfig {
   platformType: ZaiohPlatformType
   profileId: string
   keepaliveSec: number
-  reportIntervalSec: number
   primary: CloudEndpointConfig
   backup: CloudEndpointConfig
   primaryRequestUrl: string

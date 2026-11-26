@@ -89,7 +89,8 @@ export default function Header() {
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2 sm:gap-4">
+          <Badge variant="outline" className="text-xs">模拟演示</Badge>
           <div className="flex items-center gap-2">
             <Activity className="size-3.5" />
             <Badge variant="outline" className={`text-xs gap-1 ${s.className}`}>

@@ -8,6 +8,16 @@ import type {
 
 const AUTH_API_PREFIX = '/api/auth'
 
+export class AuthRateLimitError extends Error {
+  readonly retryAfterSeconds: number
+
+  constructor(message: string, retryAfterSeconds: number) {
+    super(message)
+    this.name = 'AuthRateLimitError'
+    this.retryAfterSeconds = retryAfterSeconds
+  }
+}
+
 /**
  * 登录
  */
@@ -29,11 +39,16 @@ export async function login(
   if (!res.ok) {
     const text = await res.text()
     let msg = text
+    let retryAfterSeconds = 0
     try {
       const j = JSON.parse(text)
       msg = j.error || text
+      retryAfterSeconds = Number(j.retryAfterSeconds) || 0
     } catch {
       // 保持 raw text
+    }
+    if (res.status === 429) {
+      throw new AuthRateLimitError(msg, retryAfterSeconds)
     }
     throw new Error(msg)
   }

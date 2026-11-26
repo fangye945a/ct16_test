@@ -1,4 +1,4 @@
-import { ct16AuthGet, ct16AuthRequest, getSessionToken, CT16_API_BASE } from './client'
+import { ct16AuthGet, ct16AuthRequest } from './client'
 
 export interface FileEntryDto { path: string; name: string; type: 'file' | 'directory'; size: number; modifiedAt: string }
 export interface FilePreviewDto { path: string; content: string; truncated: boolean; binary: boolean; nextOffset: number; fileSize: number }
@@ -50,17 +50,17 @@ export async function exportLogFiles(paths: string[], zipName?: string): Promise
   if (paths.length === 0) return
   const params = new URLSearchParams()
   for (const p of paths) params.append('path', p)
-  const token = getSessionToken()
-  if (token) params.set('token', token)
   // 把文件名传给后端，覆盖 Content-Disposition 中的 logs-export.zip
   if (zipName) params.set('filename', zipName)
 
   const link = document.createElement('a')
-  link.href = `${CT16_API_BASE}/api/logs/export?${params.toString()}`
-  if (zipName) link.download = zipName
+  const response = await ct16AuthRequest(`/api/logs/export?${params.toString()}`)
+  link.href = URL.createObjectURL(await response.blob())
+  link.download = zipName ?? 'mock-logs.zip'
   link.rel = 'noopener'
   link.style.display = 'none'
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }

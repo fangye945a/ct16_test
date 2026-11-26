@@ -25,12 +25,15 @@ jobs:
           cache: npm
       
       - name: Install dependencies
-        run: npm install
+        run: npm ci --ignore-scripts --no-audit --no-fund
       
+      - name: Check source
+        run: npm run lint
+
       - name: Build
         env:
           CT16_WEB_BASE: /${{ github.event.repository.name }}/
-        run: npx vite build
+        run: npm run build:pages
       
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

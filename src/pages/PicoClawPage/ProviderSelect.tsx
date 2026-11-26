@@ -77,7 +77,7 @@ export function ProviderSelect({
     <div className="space-y-2">
       <Select value={selectValue} onValueChange={handleSelect}>
         <SelectTrigger className="h-9 text-sm">
-          <SelectValue placeholder="请选择 Provider" />
+          <SelectValue placeholder="请选择服务商" />
         </SelectTrigger>
         <SelectContent>
           {providers.map((p) => (
@@ -100,7 +100,7 @@ export function ProviderSelect({
               commitCustom();
             }
           }}
-          placeholder="输入自定义 Provider key"
+          placeholder="输入自定义服务商标识"
         />
       )}
     </div>

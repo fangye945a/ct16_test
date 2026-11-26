@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import type { Ct16LogoType } from '@/lib/appearance'
 
 interface BrandLogoProps {
@@ -7,8 +8,14 @@ interface BrandLogoProps {
 }
 
 export function BrandLogo({ logoType, logoImage = '', className }: BrandLogoProps) {
-  if (logoType === 'custom' && logoImage) {
-    return <img src={logoImage} alt="系统 Logo" className={`size-full object-contain ${className ?? ''}`} />
+  const [imageFailed, setImageFailed] = useState(false)
+
+  useEffect(() => {
+    setImageFailed(false)
+  }, [logoImage])
+
+  if (logoType === 'custom' && logoImage && !imageFailed) {
+    return <img src={logoImage} alt="系统 Logo" onError={() => setImageFailed(true)} className={`size-full object-contain ${className ?? ''}`} />
   }
 
   if (logoType === 'gear') {

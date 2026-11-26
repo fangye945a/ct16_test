@@ -429,7 +429,7 @@ export default function DashboardPage() {
           progressValue={overview.metrics.memoryUsage}
         />
         <MetricCard
-          title="磁盘使用率"
+          title="用户数据使用率"
           value={overview.metrics.diskUsage}
           unit="%"
           icon={HardDrive}

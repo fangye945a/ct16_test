@@ -6,11 +6,10 @@ export interface Ct16DeviceInstanceDto {
   type: string
   vendor: string
   model: string
-  index: string
-  devPoint: string
-  groupName: string
+  location: string
 	info: string
 	remark: string
+	reportIntervalSec?: number
 }
 
 export interface Ct16DeviceInstanceListDto {
@@ -24,11 +23,10 @@ export interface AddDeviceInstanceRequest {
   type: string
   vendor: string
   model: string
-  index: string
-  devPoint: string
-  groupName: string
+  location: string
 	info: string
 	remark?: string
+	reportIntervalSec?: number
 }
 
 export interface BatchAddDeviceInstanceResult {

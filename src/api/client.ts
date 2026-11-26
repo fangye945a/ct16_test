@@ -1,4 +1,4 @@
-export const CT16_API_BASE = import.meta.env.VITE_CT16_API_BASE?.trim() || ''
+export const CT16_API_BASE = ''
 
 const SESSION_KEY = 'ct16:session'
 
@@ -58,10 +58,28 @@ async function ct16FetchWithAuth<T>(path: string, options?: RequestInit): Promis
 
   if (!response.ok) {
     const text = await response.text()
-    throw new Error(text || `CT16 Backend request failed: ${response.status}`)
+    throw new Error(parseBackendErrorMessage(text) || `CT16 Backend request failed: ${response.status}`)
   }
 
   return response.json() as Promise<T>
+}
+
+function parseBackendErrorMessage(text: string): string {
+  const fallback = text.trim()
+  if (!fallback) return ""
+  try {
+    const payload = JSON.parse(fallback) as {
+      error?: unknown
+      message?: unknown
+      msg?: unknown
+    }
+    for (const value of [payload.error, payload.message, payload.msg]) {
+      if (typeof value === "string" && value.trim()) return value.trim()
+    }
+  } catch {
+    // 非 JSON 响应直接使用原始文本。
+  }
+  return fallback
 }
 
 export async function ct16AuthRequest(path: string, options?: RequestInit): Promise<Response> {

@@ -21,6 +21,8 @@ import {
   Boxes,
   EthernetPort,
   CloudCog,
+  Network,
+  PackageCheck,
   ListChecks,
   AppWindow,
 } from "lucide-react";
@@ -30,16 +32,18 @@ import { BrandLogo } from "@/components/BrandLogo";
 const NAV_ITEMS = [
   { path: "/", label: "系统概览", icon: LayoutDashboard },
   { path: "/topology", label: "系统拓扑", icon: Share2 },
+  { path: "/softbus", label: "软总线", icon: Network },
   { path: "/logs", label: "日志与诊断", icon: ScrollText },
   { path: "/ota", label: "OTA 升级", icon: Upload },
+  { path: "/app-upgrade", label: "应用管理", icon: PackageCheck },
   { path: "/device-models", label: "南向设备接入", icon: Boxes },
   { path: "/northbound-platforms", label: "北向平台对接", icon: CloudCog },
-  { path: "/batch-operations", label: "批量运维管理", icon: ListChecks },
-  { path: "/edge-projects", label: "边缘应用管理", icon: AppWindow },
   { path: "/nodered", label: "可视化编程", icon: Workflow },
-  { path: "/agent", label: "智能体配置", icon: Bot },
+  { path: "/agent", label: "智能体", icon: Bot },
   { path: "/network", label: "网络设置", icon: EthernetPort },
   { path: "/settings", label: "系统设置", icon: Settings },
+  { path: "/batch-operations", label: "批量运维管理", icon: ListChecks },
+  { path: "/edge-projects", label: "边缘应用管理", icon: AppWindow },
 ];
 
 export default function AppSidebar() {

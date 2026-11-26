@@ -113,7 +113,6 @@ interface ConnectionForm {
   clearSecret: boolean
   secretConfigured: boolean
   keepaliveSec: string
-  reportIntervalSec: string
   primary: EndpointForm
   backup: EndpointForm
   tlsEnabled: boolean
@@ -148,12 +147,65 @@ const emptyForm = (): ConnectionForm => ({
   clearSecret: false,
   secretConfigured: false,
   keepaliveSec: '60',
-  reportIntervalSec: '30',
   primary: emptyEndpoint(),
   backup: emptyEndpoint(),
   tlsEnabled: true,
   genericConfig: '{}',
 })
+
+function defaultRegisterPath(authType: ZaiohAuthType, platformType: ZaiohPlatformType): string {
+  if (authType === 'machine') return ''
+  const prefix = platformType === 'edge' ? '/zhcs-edge-hub/v1/device' : '/gateway/hmiot-device-auth-server/device'
+  return `${prefix}/${authType === 'product' ? 'registerAndExtras' : 'safeAutoRegister'}`
+}
+
+function normalizeRegistrationURL(value: string, authType: ZaiohAuthType, platformType: ZaiohPlatformType): string {
+  const address = value.trim()
+  if (!address) return ''
+  if (!/^https?:\/\//u.test(address) || /[\s\u0000-\u001f\u007f\\?#]/u.test(address)) {
+    throw new Error('注册 URL 必须为 HTTP/HTTPS 地址，且不能包含空白、控制字符、反斜杠、查询参数或片段')
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(address)
+  } catch {
+    throw new Error('注册 URL 格式不正确')
+  }
+  const pathIndex = address.indexOf('/', address.indexOf('://') + 3)
+  const authority = pathIndex < 0 ? address : address.slice(0, pathIndex)
+  if (!parsed.hostname || parsed.username || parsed.password || parsed.port === '0' || authority.endsWith(':')) {
+    throw new Error('注册 URL 的主机、端口或用户凭据不正确')
+  }
+  const resolved = pathIndex < 0 || address.slice(pathIndex) === '/'
+    ? address.replace(/\/+$/u, '') + defaultRegisterPath(authType, platformType)
+    : address
+  if (new TextEncoder().encode(resolved).length > 511) throw new Error('完整注册 URL 最多 511 字节')
+  return address
+}
+
+function updateRegistrationMode(current: ConnectionForm, authType: ZaiohAuthType, platformType: ZaiohPlatformType): ConnectionForm {
+  const updateURL = (value: string): string => {
+    if (authType === 'machine' || !value.trim()) return value
+    try {
+      const address = normalizeRegistrationURL(value, authType, platformType)
+      const oldDefault = defaultRegisterPath(current.authType, current.platformType)
+      const pathIndex = address.indexOf('/', address.indexOf('://') + 3)
+      if (oldDefault && pathIndex >= 0 && address.slice(pathIndex) === oldDefault) {
+        return address.slice(0, pathIndex) + defaultRegisterPath(authType, platformType)
+      }
+      return address
+    } catch {
+      return value
+    }
+  }
+  return {
+    ...current,
+    authType,
+    platformType,
+    primaryRequestUrl: updateURL(current.primaryRequestUrl),
+    backupRequestUrl: updateURL(current.backupRequestUrl),
+  }
+}
 
 function usableSerialNumber(value: string | undefined): string {
   const serialNumber = value?.trim() ?? ''
@@ -203,7 +255,6 @@ function formFromConnection(connection: CloudConnection, defaultDeviceName = '')
   base.provider = connection.provider
   base.enabled = config.enabled ?? true
   base.keepaliveSec = String(config.keepaliveSec ?? 60)
-  base.reportIntervalSec = String(config.reportIntervalSec ?? 30)
   base.primary = endpointForm(config.primary ?? emptyEndpoint())
   base.backup = endpointForm(config.backup ?? emptyEndpoint())
   base.tlsEnabled = config.tls?.enabled ?? false
@@ -242,7 +293,6 @@ function endpointPayload(form: EndpointForm, includePassword: boolean): CloudEnd
 
 function mutationFromForm(form: ConnectionForm): CloudConnectionMutation {
   const keepaliveSec = parseInteger(form.keepaliveSec, 'Keep Alive', 10, 3600)
-  const reportIntervalSec = parseInteger(form.reportIntervalSec, '上报周期', 5, 3600)
   if (!form.name.trim()) throw new Error('请输入平台名称')
   if (form.provider === 'standard_mqtt' || form.provider === 'ct1x-mqtt') {
     const config: CloudMQTTConfigUpdate = {
@@ -252,7 +302,6 @@ function mutationFromForm(form: ConnectionForm): CloudConnectionMutation {
       topicPrefix: form.topicPrefix.trim(),
       keepaliveSec,
       qos: Number(form.qos) as 0 | 1 | 2,
-      reportIntervalSec,
       primary: endpointPayload(form.primary, true),
       backup: endpointPayload(form.backup, true),
       tls: { enabled: form.tlsEnabled },
@@ -270,17 +319,19 @@ function mutationFromForm(form: ConnectionForm): CloudConnectionMutation {
     }
     return { name: form.name.trim(), provider: form.provider, config }
   }
+  const primaryRequestUrl = form.authType === 'machine' ? '' : normalizeRegistrationURL(form.primaryRequestUrl, form.authType, form.platformType)
+  const backupRequestUrl = form.authType === 'machine' ? '' : normalizeRegistrationURL(form.backupRequestUrl, form.authType, form.platformType)
+  if (form.authType !== 'machine' && !primaryRequestUrl) throw new Error('请输入主注册 URL')
   const config: CloudZaiohConfigUpdate = {
     enabled: form.enabled,
     authType: form.authType,
     platformType: form.platformType,
     profileId: form.profileId.trim(),
     keepaliveSec,
-    reportIntervalSec,
     primary: endpointPayload(form.primary, false),
     backup: endpointPayload(form.backup, false),
-    primaryRequestUrl: form.primaryRequestUrl.trim(),
-    backupRequestUrl: form.backupRequestUrl.trim(),
+    primaryRequestUrl,
+    backupRequestUrl,
     productKey: form.productKey.trim(),
     deviceName: form.deviceName.trim(),
     tls: { enabled: form.tlsEnabled, caFile: ZAIOH_CA_FILE },
@@ -380,7 +431,7 @@ function KpiCard({ label, value, detail, icon, valueClassName = '' }: {
         <div className="text-xs font-medium text-muted-foreground">{label}</div>
         <span className="grid size-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary transition-colors group-hover:bg-primary/15">{icon}</span>
       </div>
-      <div className={`mt-3 font-mono text-2xl font-semibold tracking-tight ${valueClassName}`}>{value}</div>
+      <div className={`mt-3 text-xl font-black tabular-nums ${valueClassName}`}>{value}</div>
       <div className="mt-1 text-xs text-muted-foreground">{detail}</div>
     </div>
   )
@@ -676,8 +727,24 @@ export default function CloudServicePage() {
     setSaving(true)
     try {
       const mutation = mutationFromForm(form)
-      if (dialogMode === 'create') await createCloudConnection(mutation)
-      else await updateCloudConnection(form.id, mutation)
+      if (dialogMode === 'create') {
+        await createCloudConnection(mutation)
+      } else if (form.enabled) {
+        await setCloudConnectionEnabled(form.id, false)
+        try {
+          await updateCloudConnection(form.id, mutationFromForm({ ...form, enabled: false }))
+        } catch (error) {
+          try {
+            await setCloudConnectionEnabled(form.id, true)
+          } catch {
+            // Preserve the configuration error; the next page refresh exposes a failed recovery.
+          }
+          throw error
+        }
+        await setCloudConnectionEnabled(form.id, true)
+      } else {
+        await updateCloudConnection(form.id, mutation)
+      }
       setDialogOpen(false)
       toast.success(dialogMode === 'create' ? '已创建平台连接' : '已保存平台配置')
       await loadConnections()
@@ -784,11 +851,11 @@ export default function CloudServicePage() {
   }
 
   if (loading) {
-    return <div className="w-full space-y-5"><div className="space-y-2"><Skeleton className="h-3 w-36" /><Skeleton className="h-9 w-64" /><Skeleton className="h-4 w-96 max-w-full" /></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-[116px] rounded-[8px]" />)}</div><Skeleton className="h-[340px] w-full rounded-[8px]" /></div>
+    return <div className="w-full space-y-5 font-sans"><div className="space-y-2"><Skeleton className="h-3 w-36" /><Skeleton className="h-9 w-64" /><Skeleton className="h-4 w-96 max-w-full" /></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-[116px] rounded-[8px]" />)}</div><Skeleton className="h-[340px] w-full rounded-[8px]" /></div>
   }
 
   return (
-    <div className="w-full space-y-5">
+    <div className="w-full space-y-5 font-sans">
       <div className="flex flex-col gap-4 border-b border-border/70 pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">北向平台对接</h1>
@@ -814,9 +881,9 @@ export default function CloudServicePage() {
 
       <Tabs value={activeTab} onValueChange={(value) => { const nextTab = value as typeof activeTab; setActiveTab(nextTab); if (nextTab === 'plugins') void loadPlugins() }} className="gap-5">
         <TabsList aria-label="北向平台工作区" className="grid h-10 w-full max-w-[680px] grid-cols-3 overflow-x-auto border border-border bg-card p-1">
-          <TabsTrigger value="platforms" className="min-w-[96px] gap-1 px-2 text-sm sm:min-w-[120px]"><RadioTower />平台连接</TabsTrigger>
-          <TabsTrigger value="records" className="min-w-[96px] gap-1 px-2 text-sm sm:min-w-[120px]"><MessagesSquare />数据记录</TabsTrigger>
-          <TabsTrigger value="plugins" className="min-w-[96px] gap-1 px-2 text-sm sm:min-w-[120px]"><Package />插件管理</TabsTrigger>
+          <TabsTrigger value="platforms" className="min-w-[96px] gap-1 px-2 text-xs font-black tracking-wider sm:min-w-[120px]"><RadioTower />平台连接</TabsTrigger>
+          <TabsTrigger value="records" className="min-w-[96px] gap-1 px-2 text-xs font-black tracking-wider sm:min-w-[120px]"><MessagesSquare />数据记录</TabsTrigger>
+          <TabsTrigger value="plugins" className="min-w-[96px] gap-1 px-2 text-xs font-black tracking-wider sm:min-w-[120px]"><Package />插件管理</TabsTrigger>
         </TabsList>
 
         <TabsContent value="platforms">
@@ -920,8 +987,6 @@ export default function CloudServicePage() {
                 const shouldSetClientId = (provider === 'standard_mqtt' || provider === 'ct1x-mqtt') && !current.clientId.trim()
                 return { ...current, provider, name: shouldUpdateName ? nextDefaultName : current.name, clientId: shouldSetClientId ? controllerSerialNumber : current.clientId }
               })} disabled={dialogMode === 'edit'}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{providers.filter((item) => item.available && configurableProvider(item.id)).map((item) => <SelectItem key={item.id} value={item.id}>{item.displayName || providerLabel(item.id)}</SelectItem>)}</SelectContent></Select></div>
-              <div className="space-y-1.5"><Label>Keep Alive（秒）</Label><Input type="number" min={10} max={3600} value={form.keepaliveSec} onChange={(event) => setForm((current) => ({ ...current, keepaliveSec: event.target.value }))} /></div>
-              <div className="space-y-1.5"><Label>上报周期（秒）</Label><Input type="number" min={5} max={3600} value={form.reportIntervalSec} onChange={(event) => setForm((current) => ({ ...current, reportIntervalSec: event.target.value }))} /></div>
             </div>
 
             {form.provider === 'standard_mqtt' || form.provider === 'ct1x-mqtt' ? (
@@ -930,6 +995,7 @@ export default function CloudServicePage() {
                   <div className="space-y-1.5"><Label>客户端 ID <span className="text-destructive">*</span></Label><Input value={form.clientId} onChange={(event) => setForm((current) => ({ ...current, clientId: event.target.value }))} /></div>
                   <div className="space-y-1.5"><Label>主题前缀 <span className="text-destructive">*</span></Label><Input value={form.topicPrefix} onChange={(event) => setForm((current) => ({ ...current, topicPrefix: event.target.value }))} /></div>
                   <div className="space-y-1.5"><Label>QoS</Label><Select value={form.qos} onValueChange={(qos) => setForm((current) => ({ ...current, qos: qos as ConnectionForm['qos'] }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="0">0</SelectItem><SelectItem value="1">1</SelectItem><SelectItem value="2">2</SelectItem></SelectContent></Select></div>
+                  <div className="space-y-1.5"><Label>Keep Alive（秒）</Label><Input type="number" min={10} max={3600} value={form.keepaliveSec} onChange={(event) => setForm((current) => ({ ...current, keepaliveSec: event.target.value }))} /></div>
                 </div>
                 <EndpointFields
                   title="主服务器"
@@ -953,13 +1019,14 @@ export default function CloudServicePage() {
             ) : form.provider === 'zaioh' ? (
               <>
                 <div className="grid gap-4 border-t border-border/70 pt-5 sm:grid-cols-2">
-                  <div className="space-y-1.5"><Label>认证方式</Label><Select value={form.authType} onValueChange={(authType) => setForm((current) => ({ ...current, authType: authType as ZaiohAuthType, clearSecret: false }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="machine">一机一密</SelectItem><SelectItem value="product">一型一密</SelectItem><SelectItem value="private_key">私钥注册</SelectItem></SelectContent></Select></div>
-                  <div className="space-y-1.5"><Label>平台类型</Label><Select value={form.platformType} onValueChange={(platformType) => setForm((current) => ({ ...current, platformType: platformType as ZaiohPlatformType }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cloud">云平台</SelectItem><SelectItem value="edge">边缘平台</SelectItem></SelectContent></Select></div>
-                  <div className={`space-y-1.5 ${form.authType === 'private_key' ? 'sm:col-span-2' : ''}`}><Label>Profile ID <span className="text-destructive">*</span></Label><Input value={form.profileId} onChange={(event) => setForm((current) => ({ ...current, profileId: event.target.value }))} /></div>
+                  <div className="space-y-1.5"><Label>认证方式</Label><Select value={form.authType} onValueChange={(authType) => setForm((current) => ({ ...updateRegistrationMode(current, authType as ZaiohAuthType, current.platformType), clearSecret: false }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="machine">一机一密</SelectItem><SelectItem value="product">一型一密</SelectItem><SelectItem value="private_key">私钥注册</SelectItem></SelectContent></Select></div>
+                  <div className="space-y-1.5"><Label>平台类型</Label><Select value={form.platformType} onValueChange={(platformType) => setForm((current) => updateRegistrationMode(current, current.authType, platformType as ZaiohPlatformType))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cloud">云平台</SelectItem><SelectItem value="edge">边缘平台</SelectItem></SelectContent></Select></div>
+                  <div className="space-y-1.5"><Label>Profile ID <span className="text-destructive">*</span></Label><Input value={form.profileId} onChange={(event) => setForm((current) => ({ ...current, profileId: event.target.value }))} /></div>
+                  <div className="space-y-1.5"><Label>Keep Alive（秒）</Label><Input type="number" min={10} max={3600} value={form.keepaliveSec} onChange={(event) => setForm((current) => ({ ...current, keepaliveSec: event.target.value }))} /></div>
                   {form.authType !== 'private_key' && <div className="space-y-1.5"><Label>DeviceName{form.authType === 'machine' && <span className="text-destructive"> *</span>}</Label><Input value={form.deviceName} onChange={(event) => setForm((current) => ({ ...current, deviceName: event.target.value }))} autoComplete="off" /></div>}
                   {form.authType !== 'private_key' && <div className="space-y-1.5"><Label>ProductKey <span className="text-destructive">*</span></Label><Input value={form.productKey} onChange={(event) => setForm((current) => ({ ...current, productKey: event.target.value }))} autoComplete="off" /></div>}
                   {form.authType !== 'private_key' && (
-                    <div className="space-y-1.5">
+                    <div className="space-y-1.5 sm:col-span-2">
                       <SecretField
                         label={form.authType === 'machine' ? 'DeviceSecret' : 'ProductSecret'}
                         value={form.secret}
@@ -977,8 +1044,8 @@ export default function CloudServicePage() {
                   <><EndpointFields title="主服务器" value={form.primary} required password={false} onChange={(primary) => setForm((current) => ({ ...current, primary }))} /><OptionalEndpointFields value={form.backup} password={false} open={backupEndpointOpen} onOpenChange={setBackupEndpointOpen} onChange={(backup) => setForm((current) => ({ ...current, backup }))} /></>
                 ) : (
                   <div className="grid gap-4 border-t border-border/70 pt-5">
-                    <div className="space-y-1.5"><Label>主注册 URL <span className="text-destructive">*</span></Label><Input value={form.primaryRequestUrl} onChange={(event) => setForm((current) => ({ ...current, primaryRequestUrl: event.target.value }))} placeholder="https://..." /></div>
-                    <div className="space-y-1.5"><Label>备用注册 URL</Label><Input value={form.backupRequestUrl} onChange={(event) => setForm((current) => ({ ...current, backupRequestUrl: event.target.value }))} placeholder="https://..." /></div>
+                    <div className="space-y-1.5"><Label>主注册 URL <span className="text-destructive">*</span></Label><Input value={form.primaryRequestUrl} onChange={(event) => setForm((current) => ({ ...current, primaryRequestUrl: event.target.value }))} placeholder="https://cloud.example.com" /></div>
+                    <div className="space-y-1.5"><Label>备用注册 URL</Label><Input value={form.backupRequestUrl} onChange={(event) => setForm((current) => ({ ...current, backupRequestUrl: event.target.value }))} /></div>
                   </div>
                 )}
               </>

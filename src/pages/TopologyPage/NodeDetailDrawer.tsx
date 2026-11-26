@@ -11,10 +11,6 @@ import {
   SheetDescription,
 } from '@/components/ui/sheet';
 import {
-  Cpu,
-  Server,
-  Monitor,
-  Tablet,
   Clock,
   Activity,
   MapPin,
@@ -25,10 +21,7 @@ import {
 } from 'lucide-react';
 import type { INetworkDevice, IDeviceNode } from '@/data/topology';
 import { readDeviceInstance } from '@/api/deviceModels';
-
-const DEVICE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
-  CT16: Cpu, CT32: Server, CT33: Server, CT21B: Monitor, HarmonyPad: Tablet,
-};
+import NetworkDeviceImage from './components/NetworkDeviceImage';
 
 interface NodeDetailDrawerProps {
   open: boolean;
@@ -141,13 +134,15 @@ export default function NodeDetailDrawer({
   return (
     <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
       <SheetContent
-        className="w-[400px] sm:w-[480px] p-0"
+        className={isNetworkDevice(node)
+          ? 'w-full max-w-[400px] sm:max-w-[440px] gap-0 overflow-y-auto bg-[#F9FAFB] p-0'
+          : 'w-[400px] sm:w-[480px] p-0'}
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
         {isNetworkDevice(node) ? (
-          <SheetHeader className="px-6 pt-6 pb-4">
-            <SheetTitle className="text-lg font-black text-[#111827]">{node.name}</SheetTitle>
-            <SheetDescription className="text-xs font-bold text-[#9CA3AF]">
+          <SheetHeader className="px-6 pt-7 pb-5">
+            <SheetTitle className="break-words pr-6 text-xl font-semibold leading-7 tracking-tight text-[#111827]">{node.name}</SheetTitle>
+            <SheetDescription className="sr-only">
               {node.deviceType}
             </SheetDescription>
           </SheetHeader>
@@ -161,47 +156,59 @@ export default function NodeDetailDrawer({
         <div className={`space-y-4 px-6 pb-6 ${isNetworkDevice(node) ? '' : 'pt-6'}`}>
           {isNetworkDevice(node) ? (
             <>
-              {/* Network device detail */}
-              <div className="flex items-center gap-4 p-4 rounded-2xl bg-[#F9FAFB] border border-[#F3F4F6]">
-                {(() => {
-                  const Icon = DEVICE_ICONS[node.model] || Cpu;
-                  return (
-                    <div className="size-14 rounded-2xl bg-[#00B894]/10 flex items-center justify-center shrink-0">
-                      <Icon className="size-7 text-[#00B894]" />
-                    </div>
-                  );
-                })()}
-                <div>
-                  <Badge className={`text-[10px] font-black uppercase mb-1 ${
-                    node.role === 'master' ? 'bg-[#00B894] text-white' : 'bg-[#1F2937] text-white'
-                  }`}>
-                    {node.role === 'master' ? '主设备 · 本机' : '从设备'}
-                  </Badge>
-                  <div className="text-sm font-bold text-[#111827] mt-1">{node.model}</div>
+              {/* 设备身份 */}
+              <div className="flex items-center gap-3.5 rounded-[20px] border border-[#E5E7EB]/70 bg-white p-5 shadow-sm">
+                <NetworkDeviceImage deviceType={node.deviceType} status={node.status} className="size-16" />
+                <div className="min-w-0 flex-1">
+                  <div className="break-words text-base font-semibold text-[#111827]">{node.model}</div>
+                  {node.deviceType && node.deviceType !== node.model && (
+                    <div className="mt-1 break-words text-xs leading-5 text-[#6B7280]">{node.deviceType}</div>
+                  )}
                 </div>
+                <Badge variant="secondary" className={`shrink-0 rounded-full border-0 px-2.5 py-1 text-xs font-medium shadow-none ${
+                  node.role === 'master'
+                    ? 'bg-[#00B894]/10 text-[#008F73]'
+                    : node.role === 'unknown'
+                      ? 'bg-[#FEF3C7] text-[#B45309]'
+                      : 'bg-[#F3F4F6] text-[#4B5563]'
+                }`}>
+                  {node.role === 'master' ? '主设备' : node.role === 'unknown' ? '未知角色' : '从设备'}{node.isLocal ? ' · 本机' : ''}
+                </Badge>
               </div>
 
-              <Card className="p-4 rounded-[24px] border border-[#F3F4F6] shadow-sm">
-                <div className="text-[10px] font-black text-[#9CA3AF] uppercase tracking-widest mb-3">网络信息</div>
-                <div className="space-y-2.5">
-                  <div className="flex justify-between text-sm">
-                    <span className="text-[#9CA3AF] font-bold">IP 地址</span>
-                    <span className="font-black text-[#111827] tabular-nums">{node.ip}</span>
+              <Card className="rounded-[20px] border border-[#E5E7EB]/70 bg-white p-5 shadow-sm">
+                <h3 className="mb-4 text-xs font-semibold text-[#6B7280]">设备信息</h3>
+                <dl className="space-y-3.5">
+                  <div className="flex flex-col items-start gap-1.5 text-sm min-[380px]:flex-row min-[380px]:gap-3">
+                    <dt className="shrink-0 leading-5 text-[#6B7280]">设备编号（SN）</dt>
+                    <dd className="min-w-0 w-full flex-1 break-all font-semibold leading-5 text-[#111827] tabular-nums min-[380px]:w-auto min-[380px]:text-right" title={node.sn}>
+                      {node.sn || '--'}
+                    </dd>
                   </div>
-                  <div className="flex items-start gap-3 border-t border-[#F3F4F6] pt-2.5 text-sm">
-                    <span className="shrink-0 font-bold text-[#9CA3AF]">固件版本</span>
-                    <span className="min-w-0 flex-1 break-all text-right font-black leading-5 text-[#111827] tabular-nums" title={node.firmware}>
-                      {node.firmware}
-                    </span>
+                  <div className="flex flex-col items-start gap-1.5 text-sm min-[380px]:flex-row min-[380px]:gap-3">
+                    <dt className="shrink-0 leading-5 text-[#6B7280]">IP 地址</dt>
+                    <dd className="min-w-0 w-full flex-1 break-all font-semibold leading-5 text-[#111827] tabular-nums min-[380px]:w-auto min-[380px]:text-right">{node.ip || '--'}</dd>
                   </div>
-                </div>
+                  <div className="flex flex-col items-start gap-1.5 text-sm min-[380px]:flex-row min-[380px]:gap-3">
+                    <dt className="shrink-0 leading-5 text-[#6B7280]">固件版本</dt>
+                    <dd className="min-w-0 w-full flex-1 font-semibold leading-5 text-[#111827] tabular-nums [overflow-wrap:anywhere] min-[380px]:w-auto min-[380px]:text-right" title={node.firmware}>
+                      {node.firmware || '--'}
+                    </dd>
+                  </div>
+                  <div className="flex flex-col items-start gap-1.5 text-sm min-[380px]:flex-row min-[380px]:gap-3">
+                    <dt className="shrink-0 leading-5 text-[#6B7280]">主从模式</dt>
+                    <dd className="min-w-0 w-full flex-1 font-semibold leading-5 text-[#111827] min-[380px]:w-auto min-[380px]:text-right">
+                      {node.role === 'master' ? '主模式' : node.role === 'slave' ? '从模式' : '未知'}
+                    </dd>
+                  </div>
+                </dl>
               </Card>
 
-              <Card className="p-4 rounded-[24px] border border-[#F3F4F6] shadow-sm">
-                <div className="text-[10px] font-black text-[#9CA3AF] uppercase tracking-widest mb-3">运行状态</div>
-                <div className="flex items-center gap-3">
-                  <span className={`size-3 rounded-full ${node.status === 'online' ? 'bg-[#00B894] animate-pulse' : 'bg-[#9CA3AF]'}`} />
-                  <span className={`text-sm font-black ${node.status === 'online' ? 'text-[#00B894]' : 'text-[#9CA3AF]'}`}>
+              <Card className="flex items-center justify-between gap-4 rounded-[20px] border border-[#E5E7EB]/70 bg-white p-5 shadow-sm">
+                <h3 className="text-xs font-semibold text-[#6B7280]">运行状态</h3>
+                <div className={`flex items-center gap-2 rounded-full px-3 py-1.5 ${node.status === 'online' ? 'bg-[#00B894]/10' : 'bg-[#F3F4F6]'}`}>
+                  <span aria-hidden="true" className={`size-2 rounded-full ${node.status === 'online' ? 'bg-[#00B894]' : 'bg-[#9CA3AF]'}`} />
+                  <span className={`text-xs font-semibold ${node.status === 'online' ? 'text-[#008F73]' : 'text-[#6B7280]'}`}>
                     {node.status === 'online' ? '在线' : '离线'}
                   </span>
                 </div>
@@ -292,16 +299,16 @@ export default function NodeDetailDrawer({
                 <div className="space-y-2.5">
                   <div className="flex items-start gap-2 text-sm">
                     <MapPin className="size-3.5 text-[#9CA3AF] mt-0.5 shrink-0" />
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <div className="text-[10px] font-bold text-[#9CA3AF]">安装位置</div>
-                      <div className="font-black text-[#111827] text-xs mt-0.5">{node.location}</div>
+                      <div className="mt-0.5 whitespace-pre-wrap break-words text-xs font-black text-[#111827] [overflow-wrap:anywhere]">{node.location || "未设置位置"}</div>
                     </div>
                   </div>
                   <div className="flex items-start gap-2 text-sm pt-2 border-t border-[#F3F4F6]">
                     <Activity className="size-3.5 text-[#9CA3AF] mt-0.5 shrink-0" />
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <div className="text-[10px] font-bold text-[#9CA3AF]">设备描述</div>
-                      <div className="font-medium text-[#111827] text-xs mt-0.5 leading-relaxed">{node.description}</div>
+                      <div className="mt-0.5 whitespace-pre-wrap break-words text-xs font-medium leading-relaxed text-[#111827] [overflow-wrap:anywhere]">{node.description || "暂无描述"}</div>
                     </div>
                   </div>
                 </div>

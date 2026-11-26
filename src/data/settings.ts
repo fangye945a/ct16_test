@@ -21,10 +21,12 @@ export interface INetworkInterfaceConfig {
   subnetMask: string
   gateway: string
   runtimeIpAddress?: string
+  runtimeSubnetMask?: string
   runtimeGateway?: string
   dnsPrimary: string
   dnsSecondary: string
   effectiveDns?: string[]
+  dnsSource?: string
   metric: string
   defaultRoute: boolean
   ssid?: string

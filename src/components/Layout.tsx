@@ -4,6 +4,12 @@ import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar';
 import { useSidebar } from '@/components/ui/sidebar';
 import AppSidebar from '@/components/AppSidebar';
 import Header from '@/components/Header';
+import { useAgentConversation } from '@/pages/PicoClawPage/useAgentConversation';
+
+function SessionOutlet() {
+  const agentConversation = useAgentConversation();
+  return <Outlet context={agentConversation} />;
+}
 
 function ManagedLayoutContent() {
   const { pathname } = useLocation();
@@ -52,7 +58,7 @@ function ManagedLayoutContent() {
       <SidebarInset className="flex flex-col min-w-0 overflow-x-hidden">
         <Header />
         <main className="flex-1 w-full overflow-y-auto px-4 md:px-6 lg:px-8 py-6">
-          <Outlet />
+          <SessionOutlet />
         </main>
       </SidebarInset>
     </>

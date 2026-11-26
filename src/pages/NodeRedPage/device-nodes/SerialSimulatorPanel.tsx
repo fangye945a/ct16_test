@@ -338,6 +338,7 @@ export function SerialSimulatorPanel({
     setCommandSource(null);
     setSimulated(false);
     setActiveTab('settings');
+
   }, [node.code, htmlContent]);
 
   const clientType = values.clienttype || 'serial';

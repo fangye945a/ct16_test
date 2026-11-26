@@ -43,7 +43,6 @@ import {
   Search,
   Power,
   TriangleAlert,
-  Network,
 } from 'lucide-react';
 import {
   MOCK_TIME_SETTINGS,
@@ -62,6 +61,7 @@ import {
   getCt16Appearance,
 } from '@/lib/appearance';
 import { BrandLogo } from '@/components/BrandLogo';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { Ct16LogoType } from '@/lib/appearance';
 import {
   getTimezones,
@@ -70,9 +70,9 @@ import {
   updateSystemTime,
   probeSystemHealth,
   requestSystemReboot,
-  getEsoftbusSettings,
-  updateEsoftbusSettings,
-  restartEsoftbusService,
+  getConfigBackupDownloadUrl,
+  importConfigBackup,
+  factoryResetDevice,
 } from '@/api';
 import { changePassword, clearSessionToken } from '@/api';
 import { verifyPassword, startService, stopService, getServicesStatus } from '@/api';
@@ -103,32 +103,6 @@ function formatTimezoneOffset(offset?: number): string {
   const hours = offset ?? 0;
   return `${hours >= 0 ? '+' : ''}${hours} 小时`;
 }
-
-type EsoftbusForm = {
-  master: 0 | 1;
-  deviceId: string;
-  deviceName: string;
-  plugCfgDir: string;
-  hardwareCfgFile: string;
-  dbRootPath: string;
-  regionName: string;
-  interfaces: { eth0: string; eth1: string };
-  configPath: string;
-  hardwareConfigPath: string;
-};
-
-const DEFAULT_ESOFTBUS: EsoftbusForm = {
-  master: 1,
-  deviceId: 'TEST_ESB_DEV_9234567890',
-  deviceName: 'test_client_dev_9234567890',
-  plugCfgDir: '/userdata/esoftbus/plug/',
-  hardwareCfgFile: '/userdata/esoftbus/hw.cfg',
-  dbRootPath: '/niobe470/devDB',
-  regionName: 'region0',
-  interfaces: { eth0: 'eth0', eth1: 'eth1' },
-  configPath: '/userdata/esoftbus/esoftbus/esoftbus.cfg',
-  hardwareConfigPath: '/userdata/esoftbus/hw.cfg',
-};
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -185,13 +159,6 @@ export default function SettingsPage() {
   const [timezoneOffsets, setTimezoneOffsets] = useState<Record<string, number>>({});
   const [timezoneSearch, setTimezoneSearch] = useState('');
   const [security, setSecurity] = useState<ISecuritySettings>({ ...MOCK_SECURITY_SETTINGS });
-  const [esoftbus, setEsoftbus] = useState<EsoftbusForm>({ ...DEFAULT_ESOFTBUS, interfaces: { ...DEFAULT_ESOFTBUS.interfaces } });
-  const [selectedEsoftbusInterface, setSelectedEsoftbusInterface] = useState<'eth0' | 'eth1'>('eth0');
-  const [esoftbusLoading, setEsoftbusLoading] = useState(true);
-  const [esoftbusSaving, setEsoftbusSaving] = useState(false);
-  const [showEsoftbusConfirm, setShowEsoftbusConfirm] = useState(false);
-  const esoftbusInitialRef = useRef<EsoftbusForm | null>(null);
-
   // 密码验证弹窗状态
   const [showPasswordDialog, setShowPasswordDialog] = useState(false);
   const [pendingService, setPendingService] = useState<string | null>(null);
@@ -212,6 +179,9 @@ export default function SettingsPage() {
   const [showCurrentPwd, setShowCurrentPwd] = useState(false);
   const [showNewPwd, setShowNewPwd] = useState(false);
   const [showRebootConfirm, setShowRebootConfirm] = useState(false);
+  const [showFactoryResetConfirm, setShowFactoryResetConfirm] = useState(false);
+  const [configAction, setConfigAction] = useState<'backup' | 'import' | 'factory-reset' | null>(null);
+  const configImportRef = useRef<HTMLInputElement>(null);
   const [rebootPhase, setRebootPhase] = useState<RebootPhase>('idle');
   const rebootRecoveryRef = useRef<AbortController | null>(null);
 
@@ -245,31 +215,6 @@ export default function SettingsPage() {
     }
   }, []);
 
-  const fetchEsoftbusSettings = useCallback(async () => {
-    try {
-      setEsoftbusLoading(true);
-      const dto = await getEsoftbusSettings();
-      const loaded: EsoftbusForm = {
-        ...DEFAULT_ESOFTBUS,
-        ...dto,
-        master: dto.master === 0 ? 0 : 1,
-        interfaces: { ...DEFAULT_ESOFTBUS.interfaces, ...dto.interfaces },
-      };
-      const selectedInterface = loaded.interfaces.eth0 ? 'eth0' : 'eth1';
-      loaded.interfaces = {
-        eth0: selectedInterface === 'eth0' ? 'eth0' : '',
-        eth1: selectedInterface === 'eth1' ? 'eth1' : '',
-      };
-      setEsoftbus(loaded);
-      setSelectedEsoftbusInterface(selectedInterface);
-      esoftbusInitialRef.current = loaded;
-    } catch {
-      // 配置文件不存在时使用默认值，首次保存会创建目录和文件。
-    } finally {
-      setEsoftbusLoading(false);
-    }
-  }, []);
-
   // 进入页面时获取服务运行状态
   useEffect(() => {
     getServicesStatus()
@@ -284,8 +229,7 @@ export default function SettingsPage() {
   useEffect(() => {
     fetchTimeSettings();
     fetchTimezoneList();
-    fetchEsoftbusSettings();
-  }, [fetchTimeSettings, fetchTimezoneList, fetchEsoftbusSettings]);
+  }, [fetchTimeSettings, fetchTimezoneList]);
 
   useEffect(() => () => rebootRecoveryRef.current?.abort(), []);
 
@@ -320,54 +264,6 @@ export default function SettingsPage() {
       toast.error(message);
     } finally {
       setTimeSaving(false);
-    }
-  };
-
-  const getEsoftbusPayload = () => ({
-    master: esoftbus.master,
-    deviceId: esoftbus.deviceId,
-    deviceName: esoftbus.deviceName,
-    plugCfgDir: esoftbus.plugCfgDir,
-    dbRootPath: esoftbus.dbRootPath,
-    regionName: esoftbus.regionName,
-    interfaces: {
-      eth0: selectedEsoftbusInterface === 'eth0' ? 'eth0' : '',
-      eth1: selectedEsoftbusInterface === 'eth1' ? 'eth1' : '',
-    },
-  });
-
-  const requestSaveEsoftbusSettings = () => {
-    const initial = esoftbusInitialRef.current;
-    if (initial && JSON.stringify(getEsoftbusPayload()) === JSON.stringify({
-      master: initial.master,
-      deviceId: initial.deviceId,
-      deviceName: initial.deviceName,
-      plugCfgDir: initial.plugCfgDir,
-      dbRootPath: initial.dbRootPath,
-      regionName: initial.regionName,
-      interfaces: initial.interfaces,
-    })) {
-      toast.info('配置未发生变化');
-      return;
-    }
-    setShowEsoftbusConfirm(true);
-  };
-
-  const saveEsoftbusSettings = async () => {
-    setShowEsoftbusConfirm(false);
-    setEsoftbusSaving(true);
-    let configSaved = false;
-    try {
-      await updateEsoftbusSettings(getEsoftbusPayload());
-      configSaved = true;
-      await restartEsoftbusService();
-      esoftbusInitialRef.current = { ...esoftbus, interfaces: { ...esoftbus.interfaces } };
-      toast.success('配置已保存，服务已重启');
-    } catch (err) {
-      const message = err instanceof Error ? err.message : '保存配置失败';
-      toast.error(configSaved ? `配置已写入，但软总线服务重启失败：${message}` : message);
-    } finally {
-      setEsoftbusSaving(false);
     }
   };
 
@@ -558,13 +454,74 @@ export default function SettingsPage() {
     setShowRebootConfirm(true);
   };
 
+  const handleConfigBackup = async () => {
+    setConfigAction('backup');
+    try {
+      const link = document.createElement('a');
+      link.href = await getConfigBackupDownloadUrl();
+      link.download = 'ct16-demo-config.json';
+      link.rel = 'noopener';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      document.body.removeChild(link);
+      toast.success('正在下载演示配置备份');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '配置备份失败');
+    } finally {
+      setConfigAction(null);
+    }
+  };
+
+  const handleConfigImport = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.zip')) {
+      toast.error('请选择 ZIP 配置备份文件');
+      return;
+    }
+    setConfigAction('import');
+    try {
+      const result = await importConfigBackup(file);
+      toast.success(result.message || '配置导入成功，请重启设备使配置生效');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '配置导入失败');
+    } finally {
+      setConfigAction(null);
+    }
+  };
+
+  const handleFactoryReset = async () => {
+    setShowFactoryResetConfirm(false);
+    setConfigAction('factory-reset');
+    try {
+      await factoryResetDevice();
+      setConfigAction(null);
+      void beginRebootRecovery();
+    } catch (err) {
+      setConfigAction(null);
+      toast.error(err instanceof Error ? err.message : '恢复出厂失败');
+    }
+  };
+
   return (
     <div className="space-y-6">
-      {/* Title */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">系统设置</h1>
-      </div>
+      <Tabs defaultValue="basic" className="space-y-4">
+        <TabsList aria-label="系统设置分类" className="h-auto w-full max-w-3xl justify-start gap-1 overflow-x-auto rounded-xl bg-[#F3F4F6] p-1 sm:grid sm:grid-cols-3">
+          <TabsTrigger value="basic" className="min-w-[112px] flex-none gap-2 rounded-lg py-2.5 text-xs font-semibold text-[#6B7280] data-[state=active]:bg-white data-[state=active]:text-[#111827] data-[state=active]:shadow-sm sm:min-w-0 sm:flex-1">
+            <Clock className="size-3.5" />基础设置
+          </TabsTrigger>
+          <TabsTrigger value="security" className="min-w-[112px] flex-none gap-2 rounded-lg py-2.5 text-xs font-semibold text-[#6B7280] data-[state=active]:bg-white data-[state=active]:text-[#111827] data-[state=active]:shadow-sm sm:min-w-0 sm:flex-1">
+            <Shield className="size-3.5" />安全与账号
+          </TabsTrigger>
+          <TabsTrigger value="maintenance" className="min-w-[112px] flex-none gap-2 rounded-lg py-2.5 text-xs font-semibold text-[#6B7280] data-[state=active]:bg-white data-[state=active]:text-[#111827] data-[state=active]:shadow-sm sm:min-w-0 sm:flex-1">
+            <Power className="size-3.5" />设备维护
+          </TabsTrigger>
+        </TabsList>
 
+        <TabsContent value="basic" className="mt-0 space-y-6">
       {/* Time Settings */}
       <Card className="border-border/40 bg-card/60">
         <CardHeader>
@@ -681,114 +638,12 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
-      {/* ESoftBus network interface selection */}
-      <Card className="border-border/40 bg-card/60">
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <Network className="size-4 text-primary" />
-            软总线设置
-          </CardTitle>
-          <CardDescription>配置网络接口、运行模式和区域</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {esoftbusLoading ? (
-            <div className="flex items-center justify-center py-6 text-muted-foreground">
-              <Loader2 className="size-5 mr-2 animate-spin" />正在加载配置...
-            </div>
-          ) : (
-            <div className="max-w-2xl space-y-4">
-              <div className="space-y-4">
-                <div className="space-y-1.5">
-                  <Label className="text-sm">网卡配置</Label>
-                  <Select
-                    value={selectedEsoftbusInterface}
-                    onValueChange={(value: 'eth0' | 'eth1') => {
-                      setSelectedEsoftbusInterface(value);
-                      setEsoftbus((current) => ({
-                        ...current,
-                        interfaces: { eth0: value === 'eth0' ? 'eth0' : '', eth1: value === 'eth1' ? 'eth1' : '' },
-                      }));
-                    }}
-                  >
-                    <SelectTrigger className="h-9 w-full text-base"><SelectValue /></SelectTrigger>
-                    <SelectContent><SelectItem value="eth0">eth0</SelectItem><SelectItem value="eth1">eth1</SelectItem></SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-sm">主从模式</Label>
-                  <Select value={String(esoftbus.master)} onValueChange={(value) => setEsoftbus((current) => ({ ...current, master: value === '0' ? 0 : 1 }))}>
-                    <SelectTrigger className="h-9 w-full text-base"><SelectValue /></SelectTrigger>
-                    <SelectContent><SelectItem value="1">主模式</SelectItem><SelectItem value="0">从模式</SelectItem></SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-sm">区域配置</Label>
-                  <Input value={esoftbus.regionName} onChange={(event) => setEsoftbus((current) => ({ ...current, regionName: event.target.value }))} className="h-9 text-base" placeholder="region0" />
-                </div>
-              </div>
-              <div className="flex justify-start"><Button size="sm" onClick={requestSaveEsoftbusSettings} disabled={esoftbusSaving}>{esoftbusSaving ? <Loader2 className="size-3.5 mr-1 animate-spin" /> : <Save className="size-3.5 mr-1" />}{esoftbusSaving ? '保存中...' : '保存设置'}</Button></div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      <AlertDialog open={showEsoftbusConfirm} onOpenChange={setShowEsoftbusConfirm}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>确认应用配置？</AlertDialogTitle>
-            <AlertDialogDescription>确认后将写入配置并重启软总线服务，相关连接会短暂中断。</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={esoftbusSaving}>取消</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void saveEsoftbusSettings()} disabled={esoftbusSaving}>确认并重启服务</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Security Settings - SSH & HDC */}
-      <Card className="border-border/40 bg-card/60">
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <Shield className="size-4 text-primary" />
-            安全设置
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center gap-6">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <button
-                onClick={() => handleToggleService('sshd', !security.sshEnabled)}
-              >
-                {security.sshEnabled ? (
-                  <ToggleRight className="size-5 text-success" />
-                ) : (
-                  <ToggleLeft className="size-5 text-muted-foreground" />
-                )}
-              </button>
-              <span className="text-sm">启用 SSH</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <button
-                onClick={() => handleToggleService('hdcd', !security.hdcEnabled)}
-              >
-                {security.hdcEnabled ? (
-                  <ToggleRight className="size-5 text-success" />
-                ) : (
-                  <ToggleLeft className="size-5 text-muted-foreground" />
-                )}
-              </button>
-              <span className="text-sm">启用 HDC</span>
-            </label>
-          </div>
-        </CardContent>
-      </Card>
-
       {/* System Appearance */}
       <Card className="border-border/40 bg-card/60">
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
             <Palette className="size-4 text-primary" />
-            系统外观
+            系统外观设置
           </CardTitle>
           <CardDescription>自定义系统名称和 Logo 图标</CardDescription>
         </CardHeader>
@@ -855,13 +710,53 @@ export default function SettingsPage() {
           </Button>
         </CardContent>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="security" className="mt-0 space-y-6">
+      {/* Security Settings - SSH & HDC */}
+      <Card className="border-border/40 bg-card/60">
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <Shield className="size-4 text-primary" />
+            安全设置
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-center gap-6">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <button
+                onClick={() => handleToggleService('sshd', !security.sshEnabled)}
+              >
+                {security.sshEnabled ? (
+                  <ToggleRight className="size-5 text-success" />
+                ) : (
+                  <ToggleLeft className="size-5 text-muted-foreground" />
+                )}
+              </button>
+              <span className="text-sm">启用 SSH</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <button
+                onClick={() => handleToggleService('hdcd', !security.hdcEnabled)}
+              >
+                {security.hdcEnabled ? (
+                  <ToggleRight className="size-5 text-success" />
+                ) : (
+                  <ToggleLeft className="size-5 text-muted-foreground" />
+                )}
+              </button>
+              <span className="text-sm">启用 HDC</span>
+            </label>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Account Security */}
       <Card className="border-border/40 bg-card/60">
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
             <Key className="size-4 text-primary" />
-            账号安全
+            密码设置
           </CardTitle>
           <CardDescription>修改管理员登录密码</CardDescription>
         </CardHeader>
@@ -924,7 +819,9 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+        </TabsContent>
 
+        <TabsContent value="maintenance" className="mt-0 space-y-6">
       {/* Device Operations */}
       <Card className="border-border/40 bg-card/60">
         <CardHeader>
@@ -947,8 +844,50 @@ export default function SettingsPage() {
             <Power className="size-3.5" />
             重启设备
           </Button>
+          <div className="border-t border-border/30 pt-4 space-y-4">
+            <div>
+              <div className="text-sm font-medium">配置管理</div>
+              <p className="text-sm text-muted-foreground">备份或恢复设备的持久化配置，导入后建议重启设备。</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" onClick={() => void handleConfigBackup()} disabled={configAction !== null || rebootPhase !== 'idle'}>
+                {configAction === 'backup' ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : <Save className="mr-1 size-3.5" />}
+                配置备份
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => configImportRef.current?.click()} disabled={configAction !== null || rebootPhase !== 'idle'}>
+                {configAction === 'import' ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : <Upload className="mr-1 size-3.5" />}
+                配置导入
+              </Button>
+              <input ref={configImportRef} type="file" accept=".zip,application/zip" className="hidden" onChange={handleConfigImport} />
+              <Button variant="destructive" size="sm" onClick={() => setShowFactoryResetConfirm(true)} disabled={configAction !== null || rebootPhase !== 'idle'}>
+                <TriangleAlert className="mr-1 size-3.5" />恢复出厂
+              </Button>
+            </div>
+          </div>
         </CardContent>
       </Card>
+        </TabsContent>
+      </Tabs>
+
+      <AlertDialog open={showFactoryResetConfirm} onOpenChange={setShowFactoryResetConfirm}>
+        <AlertDialogContent className="border-destructive/30">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2 text-destructive">
+              <TriangleAlert className="size-5" />确认恢复出厂配置
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              此操作将删除设备全部配置，并立即重启设备，操作不可撤销。请确认已完成必要的配置备份。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={configAction !== null}>取消</AlertDialogCancel>
+            <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => void handleFactoryReset()} disabled={configAction !== null}>
+              {configAction === 'factory-reset' ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : null}
+              确认恢复出厂
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Reboot Confirmation */}
       <AlertDialog open={showRebootConfirm} onOpenChange={setShowRebootConfirm}>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { ScrollArea } from '@/components/Ct16LogScrollArea'
 import { Loader2, X } from 'lucide-react'
 import { previewFile, type FilePreviewDto } from '@/api/filelog'
 
@@ -111,11 +112,11 @@ export function LogPreviewDialog({ path, open, onOpenChange }: LogPreviewDialogP
               {hasMore ? (
                 <p className="mb-2 text-xs text-muted-foreground">滚动到底部可继续加载下一段 256 KiB 内容。</p>
               ) : null}
-              <div onScroll={handleScroll} className="h-[60vh] overflow-y-auto rounded-md border border-border/40 bg-muted/60">
+              <ScrollArea type="always" className="h-[60vh] rounded-md border border-border/40 bg-muted/60" onViewportScroll={handleScroll}>
                 <pre className="whitespace-pre-wrap break-words p-4 font-mono text-xs leading-5 text-foreground">
                   {content || '文件为空'}
                 </pre>
-              </div>
+              </ScrollArea>
               {loadingMore ? (
                 <div className="mt-2 flex items-center justify-center text-xs text-muted-foreground">
                   <Loader2 className="mr-1 size-3.5 animate-spin" />

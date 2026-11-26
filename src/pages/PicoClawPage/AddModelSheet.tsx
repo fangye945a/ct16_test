@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { ChevronDown, Download, Eye, EyeOff, Loader2, PlugZap } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -22,18 +22,16 @@ import {
 } from '@/components/ui/sheet';
 import {
   addModel,
-  getCatalogs,
+  type ModelInfo,
   type ModelProviderOption,
 } from './api';
 import { FetchModelsDialog } from './FetchModelsDialog';
 import { ProviderSelect } from './ProviderSelect';
 import { TestModelDialog } from './TestModelDialog';
-import { type FieldValidation, validateModelField } from './model-validation';
+import { validateModelField } from './model-validation';
 import {
   FETCHABLE_PROVIDER_KEYS,
-  PROVIDER_MAP,
   getNextApiBaseForProviderChange,
-  getProviderKey,
 } from './providers';
 
 interface AddForm {
@@ -98,7 +96,8 @@ interface AddModelSheetProps {
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
-  existingModelNames: string[];
+  existingModels: ModelInfo[];
+  lastAdded?: ModelInfo;
   providerOptions?: ModelProviderOption[];
   onApplyDefault: (modelName: string) => Promise<void>;
 }
@@ -107,89 +106,51 @@ export function AddModelSheet({
   open,
   onClose,
   onSaved,
-  existingModelNames,
+  existingModels,
+  lastAdded,
   providerOptions = [],
   onApplyDefault,
 }: AddModelSheetProps) {
-  const [form, setForm] = useState<AddForm>(EMPTY_ADD_FORM);
+  const [initialForm] = useState<AddForm>(() => ({
+    ...EMPTY_ADD_FORM,
+    provider: lastAdded?.provider ?? '',
+    apiBase: lastAdded?.api_base || providerOptions.find((option) => option.id === lastAdded?.provider)?.default_api_base || '',
+  }));
+  const [form, setForm] = useState(initialForm);
+  const [credentialSource] = useState(() => lastAdded?.api_key ? lastAdded.model_name : undefined);
+  const [useStoredKey, setUseStoredKey] = useState(Boolean(credentialSource));
   const [saving, setSaving] = useState(false);
-  const [setAsDefault, setSetAsDefault] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof AddForm, string>>>({});
   const [serverError, setServerError] = useState('');
-  const [modelValidation, setModelValidation] = useState<FieldValidation | null>(null);
   const [fetchOpen, setFetchOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
-  const [catalogModels, setCatalogModels] = useState<string[]>([]);
   const [showApiKey, setShowApiKey] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const isDirty =
-    JSON.stringify(form) !== JSON.stringify(EMPTY_ADD_FORM) || setAsDefault;
-
-  useEffect(() => {
-    if (open) {
-      setForm(EMPTY_ADD_FORM);
-      setSetAsDefault(false);
-      setFieldErrors({});
-      setServerError('');
-      setModelValidation(null);
-      setFetchedModels([]);
-      setCatalogModels([]);
-      setShowApiKey(false);
-      setAdvancedOpen(false);
-    }
-  }, [open]);
-
-  useEffect(() => {
-    const providerKey = getProviderKey(form.provider || undefined);
-    const apiBase = form.apiBase.trim().replace(/\/+$/, '');
-    if (!form.provider.trim()) {
-      setCatalogModels([]);
-      return;
-    }
-    let cancelled = false;
-    getCatalogs()
-      .then((res) => {
-        if (cancelled) return;
-        const matched = (res.entries || []).filter((e) => {
-          const ep = getProviderKey(e.provider || undefined);
-          const eb = (e.api_base ?? '').trim().replace(/\/+$/, '');
-          return ep === providerKey && eb === apiBase;
-        });
-        const ids = matched.flatMap((e) => e.models.map((m) => m.id));
-        setCatalogModels([...new Set(ids)]);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [form.provider, form.apiBase]);
-
-  const debouncedValidateModel = useCallback((value: string, provider: string) => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      setModelValidation(validateModelField(value, provider || undefined));
-    }, 300);
-  }, []);
+  const isDirty = JSON.stringify(form) !== JSON.stringify(initialForm) || useStoredKey !== Boolean(credentialSource);
+  const modelValidation = validateModelField(form.model, form.provider || undefined);
+  const credentialModel = useStoredKey && !form.apiKey.trim() && form.provider === initialForm.provider
+    && form.apiBase.trim() === initialForm.apiBase.trim()
+    ? credentialSource
+    : undefined;
 
   const setField =
     (key: keyof AddForm) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       setForm((f) => ({ ...f, [key]: e.target.value }));
-      if (fieldErrors[key]) {
-        setFieldErrors((prev) => ({ ...prev, [key]: undefined }));
+      if (key === 'apiBase' || key === 'apiKey') {
+        setFetchedModels([]);
       }
+      clearFieldError(key);
     };
 
-  const handleModelChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    setForm((f) => ({ ...f, model: value }));
-    if (fieldErrors.model) {
-      setFieldErrors((prev) => ({ ...prev, model: undefined }));
-    }
-    debouncedValidateModel(value, form.provider);
+  const clearFieldError = (key: keyof AddForm) => {
+    setFieldErrors((prev) => ({
+      ...prev,
+      [key]: undefined,
+      ...(key === 'model' && !form.modelName.trim() ? { modelName: undefined } : {}),
+    }));
   };
 
   const handleProviderChange = (provider: string) => {
@@ -198,56 +159,38 @@ export function AddModelSheet({
       provider,
       apiBase: getNextApiBaseForProviderChange(f.apiBase, f.provider, provider),
     }));
-    if (form.model) debouncedValidateModel(form.model, provider);
-    // 与 zhos-claw 一致：缺省视为不允许设为默认
-    const allowed =
-      providerOptions.find((o) => o.id === provider)?.default_model_allowed ?? false;
-    if (!allowed) setSetAsDefault(false);
+    setFetchedModels([]);
   };
 
-  const applyFix = () => {
-    if (modelValidation?.fix) {
-      setForm((f) => ({ ...f, model: modelValidation.fix! }));
-      setModelValidation(null);
-    }
-  };
-
-  const handleCommonModel = (modelId: string) => {
+  const selectModel = (modelId: string) => {
     setForm((f) => ({ ...f, model: modelId }));
-    setModelValidation(null);
-    if (fieldErrors.model) {
-      setFieldErrors((prev) => ({ ...prev, model: undefined }));
-    }
+    clearFieldError('model');
   };
 
   const handleFetchFill = (models: string[]) => {
     setFetchedModels(models);
-    if (models.length >= 1) {
-      setForm((f) => ({ ...f, model: models[0] }));
-      setModelValidation(null);
-      if (fieldErrors.model) {
-        setFieldErrors((prev) => ({ ...prev, model: undefined }));
-      }
+    if (models.length > 0) {
+      selectModel(models[0]);
     }
   };
 
-  const providerDef = PROVIDER_MAP.get(form.provider);
-  const commonModels = providerDef?.commonModels || [];
   const defaultModelAllowed = form.provider
     ? (providerOptions.find((o) => o.id === form.provider)?.default_model_allowed ?? false)
     : false;
 
-  const validate = (): boolean => {
+  const validate = (modelName: string, modelId: string): boolean => {
     const errors: Partial<Record<keyof AddForm, string>> = {};
-    const modelName = form.modelName.trim();
-    if (!modelName) {
-      errors.modelName = '此字段为必填项。';
-    } else if (existingModelNames.some((name) => name.trim() === modelName)) {
+    if (existingModels.some((model) => model.model_name.trim() === modelName)) {
       errors.modelName = '模型别名已存在，请使用其他名称。';
     }
-    if (!form.provider.trim()) errors.provider = '此字段为必填项。';
-    if (!form.model.trim()) errors.model = '此字段为必填项。';
-    if (modelValidation?.level === 'error') {
+    if (!form.provider.trim()) {
+      errors.provider = '此字段为必填项。';
+    }
+    if (!modelId) {
+      errors.model = '此字段为必填项。';
+    } else if (existingModels.some((model) => model.model.trim() === modelId)) {
+      errors.model = '模型标识符已存在，请选择其他模型。';
+    } else if (modelValidation.level === 'error') {
       errors.model = modelValidation.message;
     }
     setFieldErrors(errors);
@@ -255,7 +198,12 @@ export function AddModelSheet({
   };
 
   const handleSave = async () => {
-    if (!validate()) return;
+    const modelId = form.model.trim();
+    const modelName = form.modelName.trim() || modelId;
+    setServerError('');
+    if (saving || !validate(modelName, modelId)) {
+      return;
+    }
 
     let extraBody: Record<string, unknown> | undefined;
     let customHeaders: Record<string, string> | undefined;
@@ -275,13 +223,11 @@ export function AddModelSheet({
     }
 
     setSaving(true);
-    setServerError('');
     try {
-      const modelName = form.modelName.trim();
-      await addModel({
+      const added = await addModel({
         model_name: modelName,
         provider: form.provider.trim() || undefined,
-        model: form.model.trim(),
+        model: modelId,
         api_base: form.apiBase.trim() || undefined,
         api_key: form.apiKey.trim() || undefined,
         proxy: form.proxy.trim() || undefined,
@@ -296,13 +242,15 @@ export function AddModelSheet({
         streaming: form.streamingEnabled ? { enabled: true } : undefined,
         extra_body: extraBody,
         custom_headers: customHeaders,
-      });
-      if (setAsDefault) {
-        await onApplyDefault(modelName);
+      }, credentialModel);
+      if (added.index === 0 && defaultModelAllowed) {
+        await onApplyDefault(modelName).catch(() => {
+          // 模型已保存，切换失败由页面提示并刷新列表。
+        });
       } else {
         toast.success('模型已添加。');
+        onSaved();
       }
-      onSaved();
       onClose();
     } catch (e) {
       setServerError(e instanceof Error ? e.message : '添加模型失败');
@@ -327,7 +275,7 @@ export function AddModelSheet({
 
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="space-y-5 px-6 py-5">
-              <Field label="模型别名" hint="用于在对话中识别此模型的简短名称。">
+              <Field label="模型别名" hint="选填，留空时使用模型标识符。">
                 <Input
                   className="h-9 text-sm"
                   value={form.modelName}
@@ -341,8 +289,8 @@ export function AddModelSheet({
               </Field>
 
               <Field
-                label="Provider"
-                hint="请选择一个由后端 catalog 提供的 Provider；“模型标识符”字段会按该 Provider 的规范模型 ID 解释。"
+                label="服务商"
+                hint="模型标识符须使用所选服务商提供的模型 ID。"
               >
                 <ProviderSelect
                   value={form.provider}
@@ -354,22 +302,57 @@ export function AddModelSheet({
                 )}
               </Field>
 
-              <Field
-                label="模型标识符"
-                hint="此字段将作为所选 Provider 的规范模型 ID 使用。若模型标识符本身包含斜杠（如 openai/gpt-5.4），将作为完整 ID 保留，不会再次拆分 Provider。"
-              >
+              <Field label="API Base URL">
+                <Input
+                  className="h-9 text-sm"
+                  value={form.apiBase}
+                  onChange={setField('apiBase')}
+                  placeholder="https://api.example.com/v1"
+                />
+              </Field>
+
+              <Field label="API Key">
+                {credentialModel ? (
+                  <div className="flex items-center gap-2">
+                    <div aria-label="已复用上次添加模型的 API Key"
+                      className="flex h-9 flex-1 select-none items-center rounded-md border border-input px-3 font-mono text-sm">
+                      <span aria-hidden="true">••••••••</span>
+                    </div>
+                    <Button type="button" variant="outline" size="sm" onClick={() => {
+                      setUseStoredKey(false);
+                      setFetchedModels([]);
+                    }}>
+                      更换 API Key
+                    </Button>
+                  </div>
+                ) : <div className="relative">
+                  <Input
+                    className="h-9 pr-9 text-sm"
+                    type={showApiKey ? 'text' : 'password'}
+                    autoComplete="off"
+                    value={form.apiKey}
+                    onChange={setField('apiKey')}
+                    placeholder="请输入 API Key"
+                  />
+                  <button
+                    type="button"
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    onClick={() => setShowApiKey((v) => !v)}
+                  >
+                    {showApiKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                  </button>
+                </div>}
+              </Field>
+
+              <Field label="模型标识符" hint="如果模型 ID 包含斜杠（如 openai/gpt-5.4），请输入完整 ID。">
                 <Input
                   className="h-9 font-mono text-sm"
                   value={form.model}
-                  onChange={handleModelChange}
-                  placeholder={
-                    providerDef
-                      ? `${commonModels[0] || 'model-name'}`
-                      : '例如 gpt-4o 或 openai/gpt-4o'
-                  }
-                  aria-invalid={!!fieldErrors.model || modelValidation?.level === 'error'}
+                  onChange={setField('model')}
+                  placeholder="请输入或获取模型标识符"
+                  aria-invalid={!!fieldErrors.model || modelValidation.level === 'error'}
                 />
-                {modelValidation?.message && (
+                {modelValidation.message && !fieldErrors.model && (
                   <div
                     className={`flex items-center gap-2 text-xs ${
                       modelValidation.level === 'error'
@@ -383,7 +366,7 @@ export function AddModelSheet({
                     {modelValidation.fix && (
                       <button
                         type="button"
-                        onClick={applyFix}
+                        onClick={() => selectModel(modelValidation.fix!)}
                         className="text-primary underline hover:no-underline"
                       >
                         修复
@@ -391,36 +374,8 @@ export function AddModelSheet({
                     )}
                   </div>
                 )}
-                {fieldErrors.model && !modelValidation && (
+                {fieldErrors.model && (
                   <p className="text-xs text-destructive">{fieldErrors.model}</p>
-                )}
-                {commonModels.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {commonModels.map((m) => (
-                      <Badge
-                        key={m}
-                        variant="secondary"
-                        className="cursor-pointer font-mono text-xs hover:bg-secondary/80"
-                        onClick={() => handleCommonModel(m)}
-                      >
-                        {m}
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-                {catalogModels.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {catalogModels.map((m) => (
-                      <Badge
-                        key={m}
-                        variant={form.model === m ? 'default' : 'outline'}
-                        className="cursor-pointer font-mono text-xs"
-                        onClick={() => handleCommonModel(m)}
-                      >
-                        {m}
-                      </Badge>
-                    ))}
-                  </div>
                 )}
                 {fetchedModels.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
@@ -429,7 +384,7 @@ export function AddModelSheet({
                         key={m}
                         variant={form.model === m ? 'default' : 'outline'}
                         className="cursor-pointer font-mono text-xs"
-                        onClick={() => handleCommonModel(m)}
+                        onClick={() => selectModel(m)}
                       >
                         {m}
                       </Badge>
@@ -455,35 +410,6 @@ export function AddModelSheet({
                 </div>
               </Field>
 
-              <Field label="API Key">
-                <div className="relative">
-                  <Input
-                    className="h-9 pr-9 text-sm"
-                    type={showApiKey ? 'text' : 'password'}
-                    autoComplete="off"
-                    value={form.apiKey}
-                    onChange={setField('apiKey')}
-                    placeholder="请输入 API Key"
-                  />
-                  <button
-                    type="button"
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    onClick={() => setShowApiKey((v) => !v)}
-                  >
-                    {showApiKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                  </button>
-                </div>
-              </Field>
-
-              <Field label="API Base URL">
-                <Input
-                  className="h-9 text-sm"
-                  value={form.apiBase}
-                  onChange={setField('apiBase')}
-                  placeholder="https://api.example.com/v1"
-                />
-              </Field>
-
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
@@ -495,32 +421,6 @@ export function AddModelSheet({
                   <PlugZap className="size-3.5" />
                   测试连接
                 </Button>
-              </div>
-
-              <div
-                className={[
-                  'rounded-xl border p-3 transition-colors',
-                  defaultModelAllowed
-                    ? 'border-border/40 bg-card/70'
-                    : 'border-border/30 bg-muted/30 opacity-70',
-                ].join(' ')}
-              >
-                <label className="flex cursor-pointer items-start gap-3">
-                  <Checkbox
-                    className="mt-0.5"
-                    checked={setAsDefault}
-                    disabled={!defaultModelAllowed}
-                    onCheckedChange={(checked) => setSetAsDefault(checked === true)}
-                  />
-                  <div className="space-y-0.5">
-                    <div className="text-sm font-medium">默认模型</div>
-                    <p className="text-xs text-muted-foreground leading-relaxed">
-                      {!defaultModelAllowed && form.provider
-                        ? '该 Provider 可以保存在 model_list 中，但不能作为默认聊天模型使用。'
-                        : '保存后自动将该模型设置为默认模型。'}
-                    </p>
-                  </div>
-                </label>
               </div>
 
               <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
@@ -710,7 +610,7 @@ export function AddModelSheet({
             <Button
               type="button"
               onClick={() => void handleSave()}
-              disabled={!isDirty || saving || modelValidation?.level === 'error'}
+              disabled={!isDirty || saving || modelValidation.level === 'error'}
             >
               {saving && <Loader2 className="size-3.5 animate-spin" />}
               添加模型
@@ -719,14 +619,15 @@ export function AddModelSheet({
         </SheetContent>
       </Sheet>
 
-      <FetchModelsDialog
+      {fetchOpen && <FetchModelsDialog
         open={fetchOpen}
         onClose={() => setFetchOpen(false)}
         onFill={handleFetchFill}
         provider={form.provider}
         apiKey={form.apiKey}
         apiBase={form.apiBase}
-      />
+        credentialModel={credentialModel}
+      />}
 
       <TestModelDialog
         model={null}
@@ -738,6 +639,7 @@ export function AddModelSheet({
           apiBase: form.apiBase,
           apiKey: form.apiKey,
           authMethod: form.authMethod,
+          credentialModel,
         }}
       />
     </>

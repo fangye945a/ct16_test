@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import {
   getDeviceInstances,
-  getDeviceModelInterfaces,
   getDeviceModels,
   readDeviceInstance,
   type Ct16DeviceModelPropertyDto,
@@ -75,45 +74,12 @@ export function useDeviceTopology(enabled = true) {
         ]),
       )
       const modelInterfaces = new Map(
-        await Promise.all(
-          Array.from(
-            new Set(
-              instances.map((instance) => modelKey(instance.type, instance.vendor, instance.model)),
-            ),
-          ).map(async (key) => {
-            const model = models.get(key)
-            if (!model) return [key, new Map<string, string>()] as const
-            try {
-              const interfaces = await getDeviceModelInterfaces(model.id)
-              return [key, new Map(interfaces.map((item) => [item.id, item.type]))] as const
-            } catch {
-              return [key, new Map<string, string>()] as const
-            }
-          }),
-        ),
+        Array.from(models.entries()).map(([key, model]) => [
+          key,
+          new Map((model.interfaces ?? []).map((item) => [item.id, item.type])),
+        ] as const),
       )
-      const reads = await Promise.all(
-        instances.map(async (instance) => {
-          try {
-            const response = await readDeviceInstance(instance.sn)
-            if (!response.success) {
-              return { values: {}, error: dsdkReadError(response.code, response.error) }
-            }
-            if (!response.info) return { values: {}, error: '' }
-            const value = JSON.parse(response.info)
-            if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-              return { values: {}, error: '读取失败：返回数据格式无效' }
-            }
-            return { values: value as Record<string, unknown>, error: '' }
-          } catch (error) {
-            return {
-              values: {},
-              error: error instanceof Error ? error.message : '读取失败',
-            }
-          }
-        }),
-      )
-      const nodes = instances.map<IDeviceNode>((instance, index) => {
+      const buildNodes = (reads: Array<{ values: Record<string, unknown>; error: string; loading?: boolean }>) => instances.map<IDeviceNode>((instance, index) => {
         const key = modelKey(instance.type, instance.vendor, instance.model)
         const deviceModel = models.get(key)
         const interfaceTypes = modelInterfaces.get(key)
@@ -136,7 +102,6 @@ export function useDeviceTopology(enabled = true) {
           isEnum: property.isEnum,
           values: property.values,
         }))
-
         return {
           id: instance.sn,
           name: instance.name,
@@ -146,14 +111,14 @@ export function useDeviceTopology(enabled = true) {
           category: 'other',
           interfaceType,
           interfaceLabel,
-          status: reads[index].error ? 'warning' : 'normal',
+          status: reads[index].loading ? 'loading' : reads[index].error ? 'warning' : 'normal',
           value: statusValues[0]?.value || '--',
           unit: '',
           serialNumber: instance.sn,
           address: '',
           description: instance.remark,
-			location: instance.devPoint,
-          lastUpdate: '刚刚更新',
+          location: instance.location,
+          lastUpdate: reads[index].loading ? '等待读取' : '刚刚更新',
           readError: reads[index].error,
           statusValues,
           angle: 0,
@@ -161,26 +126,54 @@ export function useDeviceTopology(enabled = true) {
           group: 'eth',
         }
       })
-      const links = nodes.map((node) => ({
-        id: `dlink-${node.id}`,
-        source: 'dev-controller',
-        target: node.id,
-        interfaceType: node.interfaceType,
-        label: node.interfaceLabel,
-      }))
+      const publish = (nodes: IDeviceNode[]) => {
+        const links = nodes.map((node) => ({
+          id: `dlink-${node.id}`,
+          source: 'dev-controller',
+          target: node.id,
+          interfaceType: node.interfaceType,
+          label: node.interfaceLabel,
+        }))
+        setData({
+          nodes,
+          links,
+          normalCount: nodes.filter((node) => node.status === 'normal').length,
+          warningCount: nodes.filter((node) => node.status === 'warning').length,
+          offlineCount: nodes.filter((node) => node.status === 'offline').length,
+          totalCount: nodes.length,
+        })
+      }
+      publish(buildNodes(instances.map(() => ({ values: {}, error: '', loading: true }))))
+      setLoading(false)
 
-      const normalCount = nodes.filter((d) => d.status === 'normal').length
-      const warningCount = nodes.filter((d) => d.status === 'warning').length
-      const offlineCount = nodes.filter((d) => d.status === 'offline').length
-
-      setData({
-        nodes,
-        links,
-        normalCount,
-        warningCount,
-        offlineCount,
-        totalCount: nodes.length,
-      })
+      const reads = instances.map(() => ({ values: {}, error: '', loading: true }))
+      await Promise.all(
+        instances.map(async (instance, index) => {
+          let read: { values: Record<string, unknown>; error: string }
+          try {
+            const response = await readDeviceInstance(instance.sn)
+            if (!response.success) {
+              read = { values: {}, error: dsdkReadError(response.code, response.error) }
+            } else if (!response.info) {
+              read = { values: {}, error: '' }
+            } else {
+              const value = JSON.parse(response.info)
+              if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+                read = { values: {}, error: '读取失败：返回数据格式无效' }
+              } else {
+                read = { values: value as Record<string, unknown>, error: '' }
+              }
+            }
+          } catch (error) {
+            read = {
+              values: {},
+              error: error instanceof Error ? error.message : '读取失败',
+            }
+          }
+          reads[index] = { ...read, loading: false }
+          publish(buildNodes(reads))
+        }),
+      )
     } catch (err) {
       const message = err instanceof Error ? err.message : '获取系统拓扑失败'
       setError(message)

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertCircle, Bluetooth, Link2, Loader2, Play, Radio, RotateCcw, Save, Wifi } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { AlertCircle, Bluetooth, ChevronDown, Link2, Loader2, Play, Radio, RotateCcw, Save, Wifi } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import {
   applyNetworkSettings,
@@ -23,6 +24,8 @@ import {
   getWirelessInterface,
   getWirelessModules,
   resetNetworkSettings,
+  scanWifi,
+  type WifiAccessPoint,
   updateNetworkSettings,
   updateWirelessInterface,
   updateWirelessModules,
@@ -87,12 +90,14 @@ function dtoToConfig(dto: Ct16NetworkIfaceDto): INetworkInterfaceConfig {
     addressMode: (dto.addressMode === 'static' ? 'static' : 'dhcp'),
     ipAddress: dto.ipAddress || '',
     runtimeIpAddress: dto.runtimeIpAddress || '',
+    runtimeSubnetMask: dto.runtimeSubnetMask || '',
     subnetMask: dto.subnetMask || '',
     gateway: dto.gateway || '',
     runtimeGateway: dto.runtimeGateway || '',
     dnsPrimary: dto.dnsPrimary || '',
     dnsSecondary: dto.dnsSecondary || '',
     effectiveDns: dto.effectiveDns || [],
+    dnsSource: dto.dnsSource || '',
     metric: dto.metric || '',
     defaultRoute: dto.defaultRoute,
     ssid: dto.ssid,
@@ -192,6 +197,7 @@ export default function NetworkSettingsPage() {
   const [showWirelessRebootDialog, setShowWirelessRebootDialog] = useState(false)
   const [wiredError, setWiredError] = useState<string | null>(null)
   const [wirelessError, setWirelessError] = useState<string | null>(null)
+  const wirelessCardRef = useRef<HTMLDivElement>(null)
 
   const loadWired = useCallback(async () => {
     const dto = await getNetworkSettings()
@@ -213,6 +219,11 @@ export default function NetworkSettingsPage() {
   const loadWireless = useCallback(async () => {
     const nextModules = await getWirelessModules()
     setModules(nextModules)
+    if (nextModules.slot1 === 'none') {
+      loadedWirelessConfig.current = null
+      setWirelessConfig(null)
+      return
+    }
     const iface = await getWirelessInterface(nextModules.slot1)
     const config = dtoToConfig(iface)
     loadedWirelessConfig.current = config
@@ -249,6 +260,9 @@ export default function NetworkSettingsPage() {
         if (wiredReady) {
           try {
             const nextModules = await getWirelessModules(requestOptions)
+            if (nextModules.slot1 === 'none') {
+              return { networkSettings, modules: nextModules }
+            }
             const wirelessSettings = await getWirelessInterface(nextModules.slot1, requestOptions)
             if (!signal.aborted && wirelessSettings.id === nextModules.slot1) {
               return { networkSettings, modules: nextModules, wirelessSettings }
@@ -282,9 +296,9 @@ export default function NetworkSettingsPage() {
       bridge: configToDto(interfaces.bridge),
     }
     setLoadedEthernetMode(ethernetMode)
-    if (snapshot.modules && snapshot.wirelessSettings) {
+    if (snapshot.modules) setModules(snapshot.modules)
+    if (snapshot.modules?.slot1 !== 'none' && snapshot.wirelessSettings) {
       const config = dtoToConfig(snapshot.wirelessSettings)
-      setModules(snapshot.modules)
       loadedWirelessConfig.current = config
       setWirelessConfig(config)
     } else {
@@ -303,10 +317,31 @@ export default function NetworkSettingsPage() {
     setWirelessConfig((current) => current ? { ...current, ...patch } : current)
   }
 
+  const handleWirelessSlotChange = async (slot1: Ct16WirelessModulesDto['slot1']) => {
+    setModules((current) => ({ ...current, slot1 }))
+    if (slot1 === 'none') {
+      loadedWirelessConfig.current = null
+      setWirelessConfig(null)
+      return
+    }
+    try {
+      const iface = await withWirelessRequestTimeout((signal) => getWirelessInterface(slot1, { signal }))
+      const config = dtoToConfig(iface)
+      loadedWirelessConfig.current = config
+      setWirelessConfig(config)
+      requestAnimationFrame(() => wirelessCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }))
+    } catch (err) {
+      setWirelessError(err instanceof Error ? err.message : '加载无线网络配置失败')
+    }
+  }
+
   const saveModules = async () => {
     setSaving(true)
     try {
       await updateWirelessModules(modules)
+      if (modules.slot1 === 'none') {
+        await withWirelessRequestTimeout((signal) => applyWirelessSettings(signal))
+      }
       await loadWireless()
       toast.success('无线扩展槽配置已保存')
     } catch (err) {
@@ -379,6 +414,8 @@ export default function NetworkSettingsPage() {
 
   const saveWireless = async () => {
     if (!wirelessConfig) return
+    const slot1 = modules.slot1
+    if (slot1 === 'none') return
     if (!hasWirelessConfigChanged(wirelessConfig, loadedWirelessConfig.current)) {
       toast.info('无线网络配置未发生变化')
       return
@@ -386,7 +423,7 @@ export default function NetworkSettingsPage() {
     const credentialsChanged = hasWirelessCredentialsChanged(wirelessConfig, loadedWirelessConfig.current)
     setSaving(true)
     try {
-      await withWirelessRequestTimeout((signal) => updateWirelessInterface(modules.slot1, { ...configToDto(wirelessConfig), addressMode: 'auto' }, signal))
+      await withWirelessRequestTimeout((signal) => updateWirelessInterface(slot1, { ...configToDto(wirelessConfig), addressMode: 'auto' }, signal))
       await withWirelessRequestTimeout((signal) => applyWirelessSettings(signal))
       // Do not re-read the interface here. A WiFi reload can change DHCP/routes;
       // the page only waits for network.sh to exit, not for connectivity to settle.
@@ -403,17 +440,8 @@ export default function NetworkSettingsPage() {
   if (loading) return <div className="flex justify-center py-16 text-muted-foreground"><Loader2 className="mr-2 animate-spin" />正在加载网络配置...</div>
   const wiredVisible = wired.ethernetMode === 'bridge' ? ['bridge'] : ['eth0', 'eth1']
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
       <div className="flex items-center justify-between"><h1 className="text-lg font-semibold">网络设置</h1><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => setShowResetDialog(true)} disabled={saving}><RotateCcw className="mr-1 size-3.5" />恢复默认设置</Button></div></div>
-
-      <Card className="border-border/40 bg-card/60">
-        <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Bluetooth className="size-4 text-primary" />无线扩展槽设置</CardTitle><CardDescription>选择实际安装的 4G/WiFi 与蓝牙/星闪模块</CardDescription></CardHeader>
-        <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-end">
-          {wirelessError ? <SectionLoadError message={wirelessError} onRetry={loadAll} disabled={saving} /> : <><div className="w-full space-y-1.5"><Label>4G/WiFi 模块槽位</Label><Select value={modules.slot1} onValueChange={(slot1) => setModules((current) => ({ ...current, slot1: slot1 as 'wifi' | '4g' }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="4g">4G 模块</SelectItem><SelectItem value="wifi">WiFi 模块</SelectItem></SelectContent></Select></div>
-          <div className="w-full space-y-1.5"><Label>蓝牙/星闪模块槽位</Label><Select value={modules.slot2} onValueChange={(slot2) => setModules((current) => ({ ...current, slot2: slot2 as 'ble' | 'sle' }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="ble">蓝牙模块</SelectItem><SelectItem value="sle">星闪模块</SelectItem></SelectContent></Select></div>
-          <Button onClick={saveModules} disabled={saving}><Save className="mr-1 size-4" />设置</Button></>}
-        </CardContent>
-      </Card>
 
       <Card className="border-border/40 bg-card/60">
         <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Link2 className="size-4 text-primary" />有线网卡设置</CardTitle><CardDescription>ETH0、ETH1 与网桥由 dhcpcd 管理</CardDescription></CardHeader>
@@ -429,9 +457,20 @@ export default function NetworkSettingsPage() {
       </Card>
 
       <Card className="border-border/40 bg-card/60">
-        <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Wifi className="size-4 text-primary" />无线网卡设置</CardTitle><CardDescription>{modules.slot1 === 'wifi' ? 'WiFi 地址由系统 WiFi 服务自动获取' : '4G 地址由底层拨号服务自动获取'}</CardDescription></CardHeader>
-        <CardContent>{wirelessError ? <SectionLoadError message={wirelessError} onRetry={loadAll} disabled={saving} /> : wirelessConfig && <WirelessInterfaceForm config={wirelessConfig} onChange={updateWireless} onApply={saveWireless} saving={saving} />}</CardContent>
+        <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Bluetooth className="size-4 text-primary" />无线扩展槽设置</CardTitle><CardDescription>选择实际安装的 4G/WiFi 与蓝牙/星闪模块</CardDescription></CardHeader>
+        <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-end">
+          {wirelessError ? <SectionLoadError message={wirelessError} onRetry={loadAll} disabled={saving} /> : <><div className="w-full space-y-1.5"><Label>4G/WiFi 模块槽位</Label><Select value={modules.slot1} onValueChange={(slot1) => void handleWirelessSlotChange(slot1 as Ct16WirelessModulesDto['slot1'])}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">未接入</SelectItem><SelectItem value="4g">4G 模块</SelectItem><SelectItem value="wifi">WiFi 模块</SelectItem></SelectContent></Select></div>
+          <div className="w-full space-y-1.5"><Label>蓝牙/星闪模块槽位</Label><Select value={modules.slot2} onValueChange={(slot2) => setModules((current) => ({ ...current, slot2: slot2 as 'ble' | 'sle' }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="ble">蓝牙模块</SelectItem><SelectItem value="sle">星闪模块</SelectItem></SelectContent></Select></div>
+          <Button onClick={saveModules} disabled={saving}><Save className="mr-1 size-4" />设置</Button></>}
+        </CardContent>
       </Card>
+
+      <div ref={wirelessCardRef}>
+      <Card className="border-border/40 bg-card/60">
+        <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Wifi className="size-4 text-primary" />无线网卡设置</CardTitle><CardDescription>{modules.slot1 === 'none' ? '当前未接入 4G/WiFi 模块' : modules.slot1 === 'wifi' ? 'WiFi 地址由系统 WiFi 服务自动获取' : '4G 地址由底层拨号服务自动获取'}</CardDescription></CardHeader>
+        <CardContent>{wirelessError ? <SectionLoadError message={wirelessError} onRetry={loadAll} disabled={saving} /> : modules.slot1 === 'none' ? <div className="py-8 text-center text-sm text-muted-foreground">当前未接入 4G/WiFi 模块，无可配置的无线网卡。</div> : wirelessConfig && <WirelessInterfaceForm config={wirelessConfig} onChange={updateWireless} onApply={saveWireless} saving={saving} />}</CardContent>
+      </Card>
+      </div>
 
       <AlertDialog open={showResetDialog} onOpenChange={setShowResetDialog}>
         <AlertDialogContent>
@@ -473,19 +512,129 @@ function WirelessInterfaceForm({ config, onChange, onApply, saving }: { config: 
   const wifi = config.id === 'wifi'
   const isDisabled = !config.enabled
   const runtimeGateway = config.runtimeGateway || ''
-  const gatewayDns = config.defaultRoute ? runtimeGateway : ''
+  const [scanning, setScanning] = useState(false)
+  const [accessPoints, setAccessPoints] = useState<WifiAccessPoint[] | null>(null)
+  const [scanError, setScanError] = useState('')
+  const [ssidOpen, setSsidOpen] = useState(false)
+  const [activePoint, setActivePoint] = useState(0)
+  const ssidInput = useRef<HTMLInputElement>(null)
+  const ssidAnchor = useRef<HTMLDivElement>(null)
+  const ssidListId = useId()
+  const scanController = useRef<AbortController | null>(null)
+  useEffect(() => {
+    setAccessPoints(null)
+    setScanError('')
+    setScanning(false)
+    setSsidOpen(false)
+    return () => {
+      scanController.current?.abort()
+      scanController.current = null
+    }
+  }, [config.id, config.enabled])
+  const searchWifi = async () => {
+    const controller = new AbortController()
+    scanController.current = controller
+    const timeout = window.setTimeout(() => controller.abort(), 15_000)
+    setScanning(true)
+    setScanError('')
+    setAccessPoints(null)
+    setSsidOpen(false)
+    try {
+      const result = await scanWifi(controller.signal)
+      if (scanController.current === controller && !controller.signal.aborted) {
+        setAccessPoints(result.accessPoints)
+        setActivePoint(0)
+        if (result.accessPoints.length > 0) {
+          onChange({ ssid: result.accessPoints[0].ssid })
+          setSsidOpen(true)
+        }
+      }
+    } catch (error) {
+      if (scanController.current === controller) {
+        setScanError(controller.signal.aborted ? '搜索超时，请重试' : error instanceof Error ? error.message : '搜索失败，请重试')
+      }
+    } finally {
+      window.clearTimeout(timeout)
+      if (scanController.current === controller) {
+        scanController.current = null
+        setScanning(false)
+      }
+    }
+  }
+  const selectSsid = (ssid: string) => {
+    onChange({ ssid })
+    setSsidOpen(false)
+    ssidInput.current?.focus()
+  }
   return <div className="space-y-4">
     <div className="flex items-center justify-between"><div><div className="text-sm font-semibold">{config.name}</div><div className="text-xs text-muted-foreground">地址方式：自动获取</div></div><ToggleIconButton checked={config.enabled} onClick={() => onChange({ enabled: !config.enabled })} /></div>
     <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 ${isDisabled ? 'opacity-55' : ''}`}>
-      <Field label="当前 IP 地址" value={config.runtimeIpAddress || '等待 DHCP'} disabled />
-      <Field label="当前网关" value={runtimeGateway || '等待 DHCP'} disabled />
-      {wifi ? <><Field label="SSID" value={config.ssid || ''} onChange={(ssid) => onChange({ ssid })} disabled={isDisabled} /><Field label="密码" type="password" value={config.password || ''} onChange={(password) => onChange({ password })} disabled={isDisabled} /><Field label="加密方式" value={config.encryption || ''} onChange={(encryption) => onChange({ encryption })} disabled={isDisabled} /></> : <><Field label="APN" value={config.apn || ''} onChange={(apn) => onChange({ apn })} disabled={isDisabled} /><Field label="用户名" value={config.username || ''} onChange={(username) => onChange({ username })} disabled={isDisabled} /><Field label="密码" type="password" value={config.password || ''} onChange={(password) => onChange({ password })} disabled={isDisabled} /></>}
-      <Field label="首选 DNS" value={gatewayDns || config.dnsPrimary} disabled />
-      <Field label="备用 DNS" value={config.dnsPrimary} onChange={(dnsPrimary) => onChange({ dnsPrimary })} disabled={isDisabled} />
+      {wifi ? <><div className="space-y-1.5">
+        <Label htmlFor="wifi-ssid">SSID</Label>
+        <div className="flex gap-2">
+          <Popover open={ssidOpen && !isDisabled && !saving} onOpenChange={setSsidOpen}>
+            <PopoverAnchor asChild>
+              <div ref={ssidAnchor} className="relative min-w-0 flex-1">
+                <Input ref={ssidInput} id="wifi-ssid" role="combobox" aria-expanded={ssidOpen}
+                  aria-controls={ssidListId} aria-autocomplete="list"
+                  aria-activedescendant={ssidOpen ? `${ssidListId}-${activePoint}` : undefined}
+                  className="pr-9" value={config.ssid || ''}
+                  onChange={(event) => onChange({ ssid: event.target.value })}
+                  onClick={() => { if (accessPoints?.length) setSsidOpen(true) }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                      if (!accessPoints?.length) return
+                      event.preventDefault()
+                      setSsidOpen(true)
+                      setActivePoint((current) => !ssidOpen ? (event.key === 'ArrowDown' ? 0 : accessPoints.length - 1)
+                        : (current + (event.key === 'ArrowDown' ? 1 : -1) + accessPoints.length) % accessPoints.length)
+                    } else if (event.key === 'Enter' && ssidOpen && accessPoints?.[activePoint]) {
+                      event.preventDefault()
+                      selectSsid(accessPoints[activePoint].ssid)
+                    } else if (event.key === 'Escape') {
+                      setSsidOpen(false)
+                    }
+                  }} disabled={isDisabled || saving} />
+                <PopoverTrigger asChild>
+                  <Button type="button" variant="ghost" size="icon" className="absolute right-0 top-0 h-full w-9"
+                    aria-label="展开SSID列表" disabled={isDisabled || saving || scanning || !accessPoints?.length}>
+                    <ChevronDown className="size-4" />
+                  </Button>
+                </PopoverTrigger>
+              </div>
+            </PopoverAnchor>
+            <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] p-1"
+              onOpenAutoFocus={(event) => event.preventDefault()}
+              onCloseAutoFocus={(event) => event.preventDefault()}
+              onInteractOutside={(event) => {
+                if (event.target instanceof Node && ssidAnchor.current?.contains(event.target)) event.preventDefault()
+              }}>
+              <div id={ssidListId} role="listbox" aria-label="附近WiFi" className="max-h-48 overflow-y-auto">
+                {accessPoints?.map((point, index) => <button key={point.ssid} id={`${ssidListId}-${index}`}
+                  type="button" role="option" aria-selected={config.ssid === point.ssid} tabIndex={-1}
+                  className={`flex w-full items-center justify-between gap-3 rounded-sm px-2 py-2 text-left text-sm hover:bg-accent focus:bg-accent ${activePoint === index ? 'bg-accent' : ''}`}
+                  onMouseEnter={() => setActivePoint(index)} onClick={() => selectSsid(point.ssid)}>
+                  <span className="min-w-0 truncate">{point.ssid}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{point.rssi} dBm</span>
+                </button>)}
+              </div>
+            </PopoverContent>
+          </Popover>
+          <Button type="button" variant="outline" onClick={() => void searchWifi()} disabled={isDisabled || saving || scanning}>{scanning ? <Loader2 className="mr-1 size-4 animate-spin" /> : <Wifi className="mr-1 size-4" />}{scanning ? '搜索中' : '搜索'}</Button>
+        </div>
+        <div aria-live="polite">
+          {scanError && <p className="text-xs text-destructive">{scanError}</p>}
+          {accessPoints?.length === 0 && <p className="text-xs text-muted-foreground">未找到附近 WiFi，可重新搜索或手动输入 SSID。</p>}
+        </div>
+      </div><Field label="密码" type="password" value={config.password || ''} onChange={(password) => onChange({ password })} disabled={isDisabled} /><Field label="加密方式" value={config.encryption || ''} onChange={(encryption) => onChange({ encryption })} disabled={isDisabled} /></> : <><Field label="APN" value={config.apn || ''} onChange={(apn) => onChange({ apn })} disabled={isDisabled} /><Field label="用户名" value={config.username || ''} onChange={(username) => onChange({ username })} disabled={isDisabled} /><Field label="密码" type="password" value={config.password || ''} onChange={(password) => onChange({ password })} disabled={isDisabled} /></>}
+      <Field label="当前 IP 地址" value={config.runtimeIpAddress || ''} disabled />
+      <Field label="当前网关" value={runtimeGateway} disabled />
+      <Field label="首选 DNS" value={config.dnsPrimary} disabled />
+      <Field label="备用 DNS" value={config.dnsSecondary || ''} disabled />
       <Field label="路由优先级" value={config.metric} onChange={(metric) => onChange({ metric })} disabled={isDisabled} />
       <label className="flex items-end gap-2 pb-2 text-sm"><ToggleIconButton checked={config.defaultRoute && !isDisabled} onClick={() => !isDisabled && onChange({ defaultRoute: !config.defaultRoute })} />设为默认路由</label>
     </div>
-    <div className="flex justify-end"><Button onClick={onApply} disabled={saving}><Play className="mr-1 size-4" />应用配置</Button></div>
+    <div className="flex justify-end"><Button onClick={onApply} disabled={saving || scanning}><Play className="mr-1 size-4" />应用配置</Button></div>
   </div>
 }
 

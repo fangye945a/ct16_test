@@ -1,4 +1,4 @@
-import { ct16Get, ct16Put, ct16Post, getSessionToken } from './client'
+import { ct16Get, ct16Put, ct16Post, ct16AuthGet, ct16AuthPut, ct16AuthRequest, getSessionToken } from './client'
 import type {
   Ct16NetworkSettingsDto,
   Ct16NetworkSettingsUpdateDto,
@@ -47,6 +47,16 @@ export function getWirelessInterface(id: 'wifi' | '4g', options?: RequestInit): 
   return ct16Get<Ct16WirelessInterfaceDto>(`/api/settings/wireless/interfaces/${id}`, options)
 }
 
+export interface WifiAccessPoint {
+  ssid: string
+  rssi: number
+}
+
+export async function scanWifi(signal: AbortSignal): Promise<{ accessPoints: WifiAccessPoint[] }> {
+  const response = await ct16AuthRequest('/api/settings/wireless/interfaces/wifi/scan', { method: 'POST', signal })
+  return response.json()
+}
+
 export function updateWirelessInterface(id: 'wifi' | '4g', data: Ct16WirelessInterfaceDto, signal?: AbortSignal): Promise<{ status: string }> {
   return ct16Put<{ status: string }>(`/api/settings/wireless/interfaces/${id}`, data, { signal })
 }
@@ -81,14 +91,14 @@ export function updateSystemTime(systemTime: string): Promise<{ status: string }
   return ct16Post<{ status: string }>('/api/settings/system-time', { systemTime })
 }
 
-/** 获取鸿蒙软总线主配置及 eth0/eth1 硬件配置 */
+/** 获取鸿蒙软总线主配置及业务网卡配置 */
 export function getEsoftbusSettings(): Promise<Ct16EsoftbusSettingsDto> {
-  return ct16Get<Ct16EsoftbusSettingsDto>('/api/settings/esoftbus')
+  return ct16AuthGet<Ct16EsoftbusSettingsDto>('/api/settings/esoftbus')
 }
 
 /** 保存鸿蒙软总线主配置及网卡配置 */
 export function updateEsoftbusSettings(data: Ct16EsoftbusSettingsUpdateDto): Promise<{ status: string }> {
-  return ct16Put<{ status: string }>('/api/settings/esoftbus', data)
+  return ct16AuthPut<{ status: string }>('/api/settings/esoftbus', data)
 }
 
 /** 重启鸿蒙软总线服务 */

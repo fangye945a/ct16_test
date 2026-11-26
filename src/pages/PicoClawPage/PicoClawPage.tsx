@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bot, Package } from 'lucide-react';
+import { Bot, MessageSquare, Package } from 'lucide-react';
 import { toast } from 'sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
@@ -13,11 +13,12 @@ import {
 import { ModelSelectionCard } from './ModelSelectionCard';
 import { ModelSettingsSection } from './ModelSettingsSection';
 import { SkillsSection } from './SkillsSection';
+import { AgentChat } from './AgentChat';
 
-type TabKey = 'agent' | 'skills';
+type TabKey = 'qa' | 'agent' | 'skills';
 
 export default function PicoClawPage() {
-  const [activeTab, setActiveTab] = useState<TabKey>('agent');
+  const [activeTab, setActiveTab] = useState<TabKey>('qa');
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [providerOptions, setProviderOptions] = useState<ModelProviderOption[]>([]);
   const [savedModelName, setSavedModelName] = useState('');
@@ -175,6 +176,10 @@ export default function PicoClawPage() {
         className="w-full"
       >
         <TabsList className="h-auto w-full max-w-md rounded-2xl bg-muted/60 p-1">
+          <TabsTrigger value="qa" className="flex-1 gap-1.5 rounded-xl px-3 py-2 text-sm">
+            <MessageSquare className="size-3.5" />
+            智能问答
+          </TabsTrigger>
           <TabsTrigger
             value="agent"
             className="flex-1 gap-1.5 rounded-xl px-3 py-2 text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm"
@@ -187,9 +192,24 @@ export default function PicoClawPage() {
             className="flex-1 gap-1.5 rounded-xl px-3 py-2 text-sm data-[state=active]:bg-card data-[state=active]:shadow-sm"
           >
             <Package className="size-3.5" />
-            技能配置
+            技能
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="qa" forceMount className="mt-6 data-[state=inactive]:hidden">
+          <AgentChat
+            available={models.some((model) => model.model_name === savedModelName && model.available)}
+            modelName={savedModelName}
+            modelNames={models.filter((model) => model.available && !model.is_virtual && model.default_model_allowed !== false)
+              .map((model) => model.model_name)}
+            modelBusy={busy}
+            loading={loading}
+            modelError={error}
+            onConfigure={() => setActiveTab('agent')}
+            onRetry={refreshModels}
+            onModelChange={(name) => void runApplyDefault(name).catch(() => { /* 切换结果由共用流程提示。 */ })}
+          />
+        </TabsContent>
 
         <TabsContent value="agent" className="mt-6 space-y-6">
           <ModelSelectionCard

@@ -1,4 +1,13 @@
-# 项目技术规范
+# CT16 设备管理平台演示
+
+[GitHub Pages 演示](https://fangye945a.github.io/ct16_test/)使用账号 `admin` 和初始密码 `Demo1234`。
+界面以 `zaiohDeviceWorkSpace` 的 `d5f4888` 为参考，保留边缘应用与批量运维原型入口。
+设备数据、模型调用、升级和流程部署均由浏览器模拟。大部分操作在刷新后恢复样例数据，演示密码可在对应浏览器中修改。
+
+本地预览使用 `npm ci` 后运行 `npm run dev`。
+静态发布使用 `CT16_WEB_BASE=/ct16_test/ npm run build:pages`，站点目录为 `dist/client`。
+
+## 项目技术规范
 
 ## 技术栈
 

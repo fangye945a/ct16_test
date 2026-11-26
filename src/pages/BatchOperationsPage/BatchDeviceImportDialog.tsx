@@ -232,6 +232,7 @@ export default function BatchDeviceImportDialog({
           model: row.deviceModel,
           index: row.index,
           devPoint: row.devPoint,
+          location: '',
           groupName: row.groupName,
           info: row.info,
           remark: '',

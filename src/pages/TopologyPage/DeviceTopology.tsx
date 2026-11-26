@@ -19,6 +19,7 @@ type DeviceGroup = {
 };
 
 const STATUS_STYLE = {
+  loading: { dot: 'bg-[#9CA3AF]', text: 'text-[#9CA3AF]', border: 'border-[#D1D5DB]/60', line: '#D1D5DB', label: '加载中' },
   normal: { dot: 'bg-[#00B894]', text: 'text-[#00B894]', border: 'border-[#00B894]/25', line: '#00B894', label: '正常' },
   warning: { dot: 'bg-[#F97316]', text: 'text-[#F97316]', border: 'border-[#F97316]/25', line: '#F97316', label: '异常' },
   offline: { dot: 'bg-[#9CA3AF]', text: 'text-[#9CA3AF]', border: 'border-[#9CA3AF]/25', line: '#D1D5DB', label: '离线' },

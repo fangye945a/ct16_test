@@ -4,10 +4,14 @@
 
 export interface INetworkDevice {
   id: string
+  sn?: string
   name: string
   model: string
   deviceType: string
-  role: 'master' | 'slave'
+  role: 'master' | 'slave' | 'unknown'
+  isLocal?: boolean
+  customFields?: Record<string, string>
+  customDataText?: string
   status: 'online' | 'offline'
   ip: string
   firmware: string
@@ -117,7 +121,7 @@ export interface IDeviceNode {
   category: 'sensor' | 'actuator' | 'input' | 'other'
   interfaceType: string
   interfaceLabel: string
-  status: 'normal' | 'warning' | 'offline'
+  status: 'loading' | 'normal' | 'warning' | 'offline'
   value: string
   unit: string
   serialNumber: string
@@ -403,6 +407,7 @@ import type {
   Ct16NetworkDeviceListDto,
   Ct16CustomNetworkDeviceDto,
   Ct16CustomNetworkDeviceListDto,
+  Ct16SystemOverviewDto,
 } from '@/api/types'
 
 /**
@@ -415,6 +420,7 @@ export function mapNetworkDtoToDevice(dto: Ct16NetworkDeviceDto): INetworkDevice
     model: dto.deviceType,
     deviceType: dto.deviceType,
     role: dto.role,
+    isLocal: dto.isLocal,
     status: dto.onlineStatus ? 'online' : 'offline',
     ip: '',
     firmware: dto.devVersion,
@@ -461,26 +467,55 @@ export function mapNetworkDtoListToDevices(
 /**
  * 解析 base64 编码的 customData JSON，提取设备自定义字段
  */
-function parseCustomData(customData: string): { ip: string; fwVer: string; master: string } {
+function parseCustomData(customData: string): {
+  ip: string
+  fwVer: string
+  sn: string
+  master: string
+  fields: Record<string, string>
+  text: string
+} {
+  const empty = { ip: '', fwVer: '', sn: '', master: '', fields: {}, text: '' }
+
   try {
     if (!customData) {
-      return { ip: '', fwVer: '', master: '' }
+      return empty
     }
-    const decoded = atob(customData)
-    const data = JSON.parse(decoded)
+    const binary = atob(customData)
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0))
+    const decoded = new TextDecoder().decode(bytes)
+    const data = JSON.parse(decoded) as Record<string, unknown>
+    const fields = Object.fromEntries(Object.entries(data).map(([key, value]) => {
+      if (typeof value === 'string') return [key, value]
+      if (value === null || value === undefined) return [key, '']
+      try {
+        return [key, JSON.stringify(value)]
+      } catch {
+        return [key, String(value)]
+      }
+    }))
     return {
       ip: typeof data.ip === 'string' ? data.ip : '',
       fwVer: typeof data.fwVer === 'string' ? data.fwVer : '',
+      sn: typeof data.sn === 'string' ? data.sn : '',
       master: typeof data.master === 'string' ? data.master : '',
+      fields,
+      text: JSON.stringify(data, null, 2),
     }
   } catch {
-    return { ip: '', fwVer: '', master: '' }
+    try {
+      const binary = atob(customData)
+      const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0))
+      return { ...empty, text: new TextDecoder().decode(bytes) }
+    } catch {
+      return empty
+    }
   }
 }
 
 /**
  * 将后端系统拓扑自定义设备列表转换为前端组网拓扑格式，
- * 从 customData 中解析 ip、fwVer、master 字段
+ * 从 customData 中解析 ip、fwVer、sn、master 字段
  */
 export function mapCustomDtoListToNetworkDevices(
   list: Ct16CustomNetworkDeviceListDto,
@@ -489,10 +524,14 @@ export function mapCustomDtoListToNetworkDevices(
     const custom = parseCustomData(dto.customData)
     return {
       id: dto.devId,
+      sn: dto.sn || custom.sn,
       name: dto.devName,
       model: dto.deviceType,
       deviceType: dto.deviceType,
       role: dto.role,
+      isLocal: dto.isLocal,
+      customFields: custom.fields,
+      customDataText: custom.text,
       status: dto.onlineStatus ? 'online' : 'offline',
       ip: custom.ip,
       firmware: custom.fwVer || dto.devVersion,
@@ -516,7 +555,7 @@ export function mapCustomDtoListToNetworkDevices(
   // 生成软总线连接
   const master = devices.find((d) => d.role === 'master')
   const links = devices
-    .filter((d) => d.role === 'slave')
+    .filter((d) => master !== undefined && d.role === 'slave')
     .map((slave, i) => ({
       id: `nlink-${i + 1}`,
       source: master?.id ?? '',
@@ -526,6 +565,29 @@ export function mapCustomDtoListToNetworkDevices(
     }))
 
   return { devices, links }
+}
+
+/**
+ * 将本机信息、配置主从模式及业务网卡实时 IP 转换为组网拓扑节点
+ */
+export function mapOverviewToLocalNetworkDevice(overview: Ct16SystemOverviewDto, master: number, ipAddress = ''): INetworkDevice {
+  const model = overview.device.model.trim() || 'CT16'
+  const name = overview.device.deviceName.trim() || model
+
+  return {
+    id: overview.device.serialNumber.trim() || 'local-device',
+    sn: overview.device.serialNumber.trim(),
+    name,
+    model,
+    deviceType: model,
+    role: master === 1 ? 'master' : 'slave',
+    isLocal: true,
+    status: 'online',
+    ip: ipAddress.trim(),
+    firmware: overview.device.firmwareVersion.trim(),
+    angle: 0,
+    distance: 0,
+  }
 }
 
 /**
@@ -567,9 +629,9 @@ export function mapCustomDtoToDeviceNode(
 export function mapCustomDtoListToDeviceNodes(
   list: Ct16CustomNetworkDeviceListDto,
 ): { nodes: IDeviceNode[]; links: { id: string; source: string; target: string; interfaceType: string; label: string }[] } {
-  // 跳过本机（master），其他设备作为下游节点
-  const slaveDevices = list.devices.filter((d) => d.role === 'slave')
-  const nodes = slaveDevices.map(mapCustomDtoToDeviceNode)
+  // 跳过本机，远端主机和从机均作为下游节点展示。
+  const remoteDevices = list.devices.filter((d) => !d.isLocal)
+  const nodes = remoteDevices.map(mapCustomDtoToDeviceNode)
 
   // 更新角度和距离
   const totalNodes = nodes.length
