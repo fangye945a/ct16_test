@@ -12,7 +12,6 @@ import {
   MonitorCog,
   Network,
   Package,
-  Server,
   TrendingDown,
   TrendingUp,
   Trash2,
@@ -24,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { CHART_COLORS } from '@/lib/chart-colors';
+import ct16Image from '@/assets/device-images/CT16.png';
 
 type TrendDirection = 'up' | 'down' | 'flat';
 
@@ -155,7 +155,7 @@ function MetricCard({
       viewport={{ once: true }}
       transition={{ duration: 0.4 }}
     >
-      <Card className="border-border/40 bg-card/60 backdrop-blur-sm hover:border-primary/30 transition-colors duration-300">
+      <Card className="ct16-overview-card hover:border-primary/30 transition-colors duration-300">
         <CardContent className="flex h-[176px] flex-col p-5">
           <div className="mb-3 flex items-start justify-between">
             <div className="flex items-center gap-2">
@@ -223,10 +223,10 @@ const EMPTY_OVERVIEW: Ct16SystemOverviewDto = {
   alerts: [],
 };
 
-const STATUS_CONFIG: Record<Ct16StatusLevel, { color: string; bg: string; border: string }> = {
-  normal: { color: 'text-success', bg: 'bg-success/10', border: 'border-success/30' },
-  warning: { color: 'text-warning', bg: 'bg-warning/10', border: 'border-warning/30' },
-  error: { color: 'text-destructive', bg: 'bg-destructive/10', border: 'border-destructive/30' },
+const STATUS_CONFIG: Record<Ct16StatusLevel, { color: string; dot: string }> = {
+  normal: { color: 'text-success', dot: 'bg-success' },
+  warning: { color: 'text-warning', dot: 'bg-warning' },
+  error: { color: 'text-destructive', dot: 'bg-destructive' },
 };
 
 export default function DashboardPage() {
@@ -356,20 +356,24 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <motion.div
-        initial={{ opacity: 0, y: -10 }}
-        animate={{ opacity: 1, y: 0 }}
-        className={`flex items-center gap-3 rounded-xl border px-4 py-3 ${statusAppearance.bg} ${statusAppearance.border}`}
-      >
-        <span className="relative flex size-2.5">
-          <span className={`absolute inline-flex h-full w-full rounded-full opacity-75 ${overview.status.overallStatus === 'normal' ? 'animate-ping bg-success' : overview.status.overallStatus === 'warning' ? 'animate-ping bg-warning' : 'animate-ping bg-destructive'}`} />
-          <span className={`relative inline-flex size-2.5 rounded-full ${overview.status.overallStatus === 'normal' ? 'bg-success' : overview.status.overallStatus === 'warning' ? 'bg-warning' : 'bg-destructive'}`} />
-        </span>
-        <span className={`text-sm font-semibold ${statusAppearance.color}`}>{overview.status.statusMessage}</span>
-        <span className="ml-auto text-xs text-muted-foreground">
-          运行时长: {formatUptime(liveUptimeSeconds)}
-        </span>
-      </motion.div>
+      <section className="ct16-glass-hero ct16-overview-hero" aria-labelledby="ct16-overview-title">
+        <div className="ct16-glass-lens" aria-hidden="true" />
+        <img className="ct16-hero-device" src={ct16Image} width="512" height="512" alt="" />
+        <div className="ct16-overview-intro">
+          <p className="ct16-hero-kicker">系统概览</p>
+          <h1 id="ct16-overview-title">{overview.device.deviceName}</h1>
+          <div className="ct16-overview-status">
+            <span className={`ct16-status-pill ${statusAppearance.color}`}>
+              <span className={`size-2 shrink-0 rounded-full ${statusAppearance.dot}`} />
+              {overview.status.statusMessage}
+            </span>
+            <span className="ct16-status-pill tabular-nums">
+              <Clock className="size-3.5 shrink-0" />
+              运行时长 <span>{formatUptime(liveUptimeSeconds)}</span>
+            </span>
+          </div>
+        </div>
+      </section>
 
       {error ? (
         <Card className="border-destructive/30 bg-destructive/5">
@@ -380,9 +384,8 @@ export default function DashboardPage() {
         </Card>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
-          { icon: Server, label: '设备名称', value: overview.device.deviceName },
           { icon: Package, label: '型号', value: overview.device.model },
           { icon: Hash, label: '序列号', value: overview.device.serialNumber },
           { icon: MonitorCog, label: '系统版本', value: overview.device.systemVersion },
@@ -394,12 +397,12 @@ export default function DashboardPage() {
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true }}
             transition={{ duration: 0.4, delay: i * 0.05 }}
-            className="flex items-center gap-2.5 rounded-lg border border-border/30 bg-muted/40 px-3 py-2.5"
+            className="ct16-overview-card flex min-w-0 items-center gap-2.5 rounded-xl border px-3 py-3"
           >
             <item.icon className="size-4 shrink-0 text-primary" />
             <div className="min-w-0">
               <div className="text-xs text-muted-foreground">{item.label}</div>
-              <div className="truncate text-sm font-medium">{item.value}</div>
+              <div className="break-all text-sm font-semibold">{item.value}</div>
             </div>
           </motion.div>
         ))}
@@ -456,9 +459,9 @@ export default function DashboardPage() {
         />
       </div>
 
-      <Card className="border-border/40 bg-card/60">
+      <Card className="ct16-overview-card">
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex flex-wrap items-center gap-2 text-base">
             <AlertTriangle className="size-4 text-warning" />
             告警事件
             <Badge variant="outline" className="ml-1">历史 {alertHistory.length}</Badge>

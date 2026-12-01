@@ -1,6 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,6 +11,7 @@ import { AuthRateLimitError, login } from '@/api/auth';
 import { clearSessionToken } from '@/api/client';
 import { BrandLogo } from '@/components/BrandLogo';
 import { CT16_APPEARANCE_EVENT, getCt16Appearance } from '@/lib/appearance';
+import ct16Image from '@/assets/device-images/CT16.png';
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -75,31 +75,31 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center px-4">
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-        className="w-full max-w-sm"
-      >
-        {/* Logo + 标题 */}
-        <div className="text-center mb-8">
-          <div className={`inline-flex items-center justify-center size-16 rounded-2xl mb-4 ${appearance.logoType === 'custom' ? 'bg-transparent' : 'bg-primary/10'}`}>
-            <BrandLogo logoType={appearance.logoType} logoImage={appearance.logoImage} className="size-8 text-primary" />
+    <main className="ct16-login">
+      <div className="ct16-login-grid">
+        <section className="ct16-glass-hero ct16-login-hero" aria-labelledby="ct16-login-brand">
+          <div className="ct16-glass-lens" aria-hidden="true" />
+          <div className="ct16-login-brand">
+            <div className="ct16-brand-mark">
+              <BrandLogo logoType={appearance.logoType} logoImage={appearance.logoImage} className="size-6 text-primary" />
+            </div>
+            <p className="ct16-hero-kicker">CT16 · OpenHarmony</p>
+            <h1 id="ct16-login-brand">{appearance.systemName}</h1>
           </div>
-          <h1 className="text-xl font-black text-foreground">{appearance.systemName}</h1>
-          <p className="text-sm text-muted-foreground mt-1">CT16 · OpenHarmony</p>
-        </div>
+          <img className="ct16-hero-device" src={ct16Image} width="512" height="512" alt="" />
+        </section>
 
-        <Card className="border-border/40 bg-card/60 shadow-sm">
-          <CardHeader className="pb-4">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Shield className="size-4 text-primary" />
-              管理员登录
+        <Card className="ct16-login-card">
+          <CardHeader className="p-0 pb-7">
+            <div className="ct16-brand-mark mb-3">
+              <Shield className="size-5 text-primary" />
+            </div>
+            <CardTitle>
+              <h2 className="text-2xl font-bold">管理员登录</h2>
             </CardTitle>
             <CardDescription>模拟演示账号 admin / Demo1234</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="p-0">
             <form onSubmit={handleLogin} className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="username" className="text-sm">用户名</Label>
@@ -108,7 +108,7 @@ export default function LoginPage() {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="请输入用户名"
-                  className="h-10"
+                  className="h-11"
                   autoComplete="username"
                 />
               </div>
@@ -122,13 +122,14 @@ export default function LoginPage() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="请输入密码"
-                    className="h-10 pr-10"
+                    className="h-11 pr-10"
                     autoComplete="current-password"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={showPassword ? '隐藏密码' : '显示密码'}
                   >
                     {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                   </button>
@@ -147,7 +148,7 @@ export default function LoginPage() {
                 </Label>
               </div>
 
-              <Button type="submit" className="w-full h-10" disabled={loading || retryAfterSeconds > 0}>
+              <Button type="submit" className="ct16-login-submit h-11 w-full" disabled={loading || retryAfterSeconds > 0}>
                 {loading ? (
                   <span className="flex items-center gap-2">
                     <span className="size-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
@@ -165,7 +166,7 @@ export default function LoginPage() {
             </form>
           </CardContent>
         </Card>
-      </motion.div>
-    </div>
+      </div>
+    </main>
   );
 }

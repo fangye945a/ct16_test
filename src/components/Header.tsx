@@ -76,7 +76,7 @@ export default function Header() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 w-full bg-background/80 backdrop-blur-md border-b border-border/30">
+      <header className="ct16-header sticky top-0 z-40 w-full">
       <div className="flex h-14 items-center justify-between px-4">
         <div className="flex items-center gap-3">
           <SidebarTrigger />
@@ -102,7 +102,7 @@ export default function Header() {
             </Badge>
           </div>
 
-          <div className="hidden md:flex items-center gap-1.5 text-sm text-muted-foreground">
+          <div className="hidden lg:flex items-center gap-1.5 text-sm text-muted-foreground">
             <Clock className="size-3.5" />
             <span>{formatDeviceDateTime(deviceTime).date}</span>
             <span>{formatDeviceDateTime(deviceTime).time}</span>
@@ -110,7 +110,7 @@ export default function Header() {
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button className="flex items-center gap-2 cursor-pointer hover:opacity-80 outline-none">
+              <button className="flex items-center gap-2 rounded-full cursor-pointer hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring" aria-label="管理员菜单">
                 <div className="size-7 rounded-full bg-primary/20 flex items-center justify-center text-xs font-semibold text-primary">
                   A
                 </div>

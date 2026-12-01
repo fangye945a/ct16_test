@@ -55,11 +55,11 @@ function ManagedLayoutContent() {
   return (
     <>
       <AppSidebar />
-      <SidebarInset className="flex flex-col min-w-0 overflow-x-hidden">
+      <SidebarInset className="ct16-workspace-inset flex flex-col min-w-0">
         <Header />
-        <main className="flex-1 w-full overflow-y-auto px-4 md:px-6 lg:px-8 py-6">
+        <div className="flex-1 w-full overflow-y-auto px-4 md:px-6 lg:px-8 py-6">
           <SessionOutlet />
-        </main>
+        </div>
       </SidebarInset>
     </>
   );
@@ -67,7 +67,7 @@ function ManagedLayoutContent() {
 
 export function Layout() {
   return (
-    <SidebarProvider>
+    <SidebarProvider className="ct16-workspace">
       <ManagedLayoutContent />
     </SidebarProvider>
   );
