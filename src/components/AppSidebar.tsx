@@ -9,7 +9,6 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  useSidebar,
 } from "@/components/ui/sidebar";
 import {
   LayoutDashboard,
@@ -49,7 +48,6 @@ const NAV_ITEMS = [
 
 export default function AppSidebar() {
   const { pathname } = useLocation();
-  const { isMobile, setOpenMobile } = useSidebar();
   const [appearance, setAppearance] = useState(getCt16Appearance);
 
   useEffect(() => {
@@ -61,7 +59,7 @@ export default function AppSidebar() {
   }, []);
 
   return (
-    <Sidebar collapsible="icon" variant="floating">
+    <Sidebar collapsible="icon">
       <SidebarHeader>
         <div className="flex items-center gap-2 px-2 py-3 group-data-[state=collapsed]:px-0 group-data-[state=collapsed]:justify-center">
           <div className={`size-8 shrink-0 rounded-md text-primary-foreground flex items-center justify-center ${appearance.logoType === 'custom' ? 'bg-transparent' : 'bg-primary'}`}>
@@ -102,11 +100,6 @@ export default function AppSidebar() {
                       to={item.path}
                       end={item.path === "/"}
                       className="flex items-center gap-2"
-                      onClick={() => {
-                        if (isMobile) {
-                          setOpenMobile(false);
-                        }
-                      }}
                     >
                       <Icon className="size-4 shrink-0" />
                       <span className="group-data-[state=collapsed]:hidden">
